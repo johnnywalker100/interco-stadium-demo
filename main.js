@@ -90,9 +90,9 @@ const stageSpots = [];
   stageSpots.push(s);
 });
 
-const DAY = { sky: new THREE.Color('#a5c2e8'), hemi: 0.85, sun: 2.6, sunColor: new THREE.Color('#fff2d9'), sunPos: new THREE.Vector3(140, 180, 80), exposure: 1.05 };
+const DAY = { sky: new THREE.Color('#3fa0c4'), hemi: 0.85, sun: 2.6, sunColor: new THREE.Color('#fff2d9'), sunPos: new THREE.Vector3(140, 180, 80), exposure: 1.05 };
 const NIGHT = { sky: new THREE.Color('#0c081a'), hemi: 0.22, sun: 0.14, sunColor: new THREE.Color('#9db4ff'), sunPos: new THREE.Vector3(-80, 60, -140), exposure: 1.15 };
-const HEMI_GROUND_DAY = new THREE.Color('#8a8578');
+const HEMI_GROUND_DAY = new THREE.Color('#7fb56a');
 const HEMI_GROUND_NIGHT = new THREE.Color('#3d2f52');
 let nightMix = 0;        // current blended value
 let nightTarget = 0;     // where we're heading
@@ -240,7 +240,7 @@ dummy.rotation.order = 'YXZ';
 
 const horizon = new THREE.Mesh(
   new THREE.CircleGeometry(1100, 48),
-  dayNight(new THREE.MeshStandardMaterial({ roughness: 1 }), '#96927f', '#1a1526')
+  dayNight(new THREE.MeshStandardMaterial({ roughness: 1 }), '#7dc25f', '#1a1526')
 );
 horizon.rotation.x = -Math.PI / 2;
 horizon.position.y = -0.08;
@@ -248,7 +248,7 @@ world.add(horizon);
 
 const apron = new THREE.Mesh(
   new THREE.PlaneGeometry(190, 158),
-  dayNight(new THREE.MeshStandardMaterial({ roughness: 0.95 }), '#a8a49b', '#221a33')
+  dayNight(new THREE.MeshStandardMaterial({ roughness: 0.95 }), '#b5b0a5', '#221a33')
 );
 apron.rotation.x = -Math.PI / 2;
 apron.position.y = -0.02;
@@ -593,12 +593,12 @@ const cityLights = [];
     const W2 = 320, H2 = 480;
     const [mapCv, m2] = makeCanvas(W2, H2);
     const [glowCv, g2] = makeCanvas(W2, H2);
-    m2.fillStyle = variant ? '#b3afb8' : '#a9a69e';
+    m2.fillStyle = variant ? '#efeaf2' : '#f5f2ea';
     m2.fillRect(0, 0, W2, H2);
     g2.fillStyle = '#000000';
     g2.fillRect(0, 0, W2, H2);
     const cols2 = 8, rows2 = 15, cw = W2 / cols2, chh = H2 / rows2;
-    const glass = ['#39404e', '#333946', '#2e333f'];
+    const glass = ['#46536b', '#3d4a61', '#526078'];
     for (let r = 0; r < rows2; r++) {
       for (let c = 0; c < cols2; c++) {
         const wx = c * cw + 4, wy = r * chh + 5, ww = cw - 8, wh = chh - 10;
@@ -622,7 +622,7 @@ const cityLights = [];
     });
   }
   const cityFacadeMats = [];
-  const roofDark = dayNight(new THREE.MeshStandardMaterial({ roughness: 0.95 }), '#7d7a74', '#141020');
+  const roofDark = dayNight(new THREE.MeshStandardMaterial({ roughness: 0.95 }), '#e8e5dc', '#141020');
   const cityMeshes = [0, 1].map((variant) => {
     const [mapTex, glowTex] = makeFacadeTextures(variant);
     const side = new THREE.MeshStandardMaterial({
@@ -637,13 +637,18 @@ const cityLights = [];
       [side, side, roofDark, roofDark, side, side],
       subset.length
     );
+    // playful per-building tints over the near-white walls (ref illustration)
+    const tintPal = ['#f4b63f', '#e85d5d', '#3f6fb5', '#2ec4b6', '#e88b3a', '#6a9fd8', '#f3ede2', '#f3ede2'];
+    const tint = new THREE.Color();
     subset.forEach(([x, z, h, w, d], i) => {
       dummy.position.set(x, h / 2 - 0.1, z);
       dummy.rotation.set(0, 0, 0);
       dummy.scale.set(w, h, d);
       dummy.updateMatrix();
       mesh.setMatrixAt(i, dummy.matrix);
+      mesh.setColorAt(i, tint.set(tintPal[Math.floor(rng() * tintPal.length)]));
     });
+    mesh.instanceColor.needsUpdate = true;
     world.add(mesh);
     return mesh;
   });
@@ -670,7 +675,7 @@ const cityLights = [];
 
   // ---- road grid (visible by day, traced by lamps at night) ----
   {
-    const roadMat = dayNight(new THREE.MeshStandardMaterial({ roughness: 0.98 }), '#5f606a', '#2b2540');
+    const roadMat = dayNight(new THREE.MeshStandardMaterial({ roughness: 0.98 }), '#e6e3d8', '#2b2540');
     const geoX = new THREE.PlaneGeometry(1160, 7);
     const geoZ = new THREE.PlaneGeometry(7, 1160);
     [116, 208, 300, 396, 492, -116, -208, -300, -396, -492].forEach((dd) => {
@@ -731,13 +736,13 @@ const cityLights = [];
     dummy.scale.set(s, s * (0.9 + rng() * 0.5), s);
     dummy.updateMatrix();
     trees.setMatrixAt(i, dummy.matrix);
-    trees.setColorAt(i, tCol.set(rng() < 0.5 ? '#1e3a26' : '#27492e'));
+    trees.setColorAt(i, tCol.set(rng() < 0.5 ? '#3fa34d' : '#57bf63'));
   });
   trees.instanceColor.needsUpdate = true;
   world.add(trees);
 
   // ---- parking lots + the little lake from the aerial ----
-  const lotMat = dayNight(new THREE.MeshStandardMaterial({ roughness: 0.98 }), '#8b877c', '#262039');
+  const lotMat = dayNight(new THREE.MeshStandardMaterial({ roughness: 0.98 }), '#c4c0b4', '#262039');
   [[-30, 126, 84, 40], [124, -66, 52, 34], [-152, 52, 44, 56]].forEach(([x, z, w, d]) => {
     const p = new THREE.Mesh(new THREE.PlaneGeometry(w, d), lotMat);
     p.rotation.x = -Math.PI / 2;
@@ -746,12 +751,36 @@ const cityLights = [];
   });
   const lake = new THREE.Mesh(
     new THREE.CircleGeometry(1, 40),
-    dayNight(new THREE.MeshStandardMaterial({ roughness: 0.25, metalness: 0.35 }), '#4f7ba6', '#16283e')
+    dayNight(new THREE.MeshStandardMaterial({ roughness: 0.25, metalness: 0.35 }), '#2fa8c9', '#16283e')
   );
   lake.rotation.x = -Math.PI / 2;
   lake.scale.set(56, 38, 1);
   lake.position.set(196, 0.03, 136);
   world.add(lake);
+}
+
+// ============================================================
+// Puffy drifting clouds (fade out at night)
+// ============================================================
+const cloudMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 1, transparent: true, opacity: 0.95 });
+const clouds = new THREE.Group();
+world.add(clouds);
+{
+  const puffGeo = new THREE.SphereGeometry(1, 10, 8);
+  for (let i = 0; i < 12; i++) {
+    const g = new THREE.Group();
+    const puffs = 3 + Math.floor(rng() * 3);
+    for (let p = 0; p < puffs; p++) {
+      const m = new THREE.Mesh(puffGeo, cloudMat);
+      m.position.set((p - puffs / 2) * 14 + (rng() - 0.5) * 6, (rng() - 0.5) * 4, (rng() - 0.5) * 10);
+      m.scale.set(10 + rng() * 14, 5 + rng() * 4, 8 + rng() * 6);
+      g.add(m);
+    }
+    const a = rng() * Math.PI * 2;
+    g.position.set(Math.cos(a) * (220 + rng() * 420), 150 + rng() * 80, Math.sin(a) * (220 + rng() * 420));
+    g.userData.speed = 1.5 + rng() * 2.5;
+    clouds.add(g);
+  }
 }
 
 // ============================================================
@@ -1333,6 +1362,11 @@ renderer.setAnimationLoop(() => {
     p.material.uniforms.uAlpha.value = p.userData.beacon ? 0.35 + 0.65 * n : lerp(0.1, 1, n);
   });
   (world.userData.cityFacadeMats || []).forEach((m) => (m.emissiveIntensity = n * 1.25));
+  cloudMat.opacity = lerp(0.95, 0.06, n);
+  clouds.children.forEach((c) => {
+    c.position.x += c.userData.speed * dt;
+    if (c.position.x > 720) c.position.x = -720;
+  });
   if (concertKit.userData.led) {
     concertKit.userData.led.material.emissiveIntensity = lerp(0.35, 1.5, n);
   }
