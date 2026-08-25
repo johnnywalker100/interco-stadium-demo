@@ -27,19 +27,33 @@ const easeInOut = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) 
 const backOut = (t) => { const c = 1.70158; return 1 + (c + 1) * Math.pow(t - 1, 3) + c * Math.pow(t - 1, 2); };
 const fmt = new Intl.NumberFormat('en-US');
 
+// ---------- device profile ----------
+// phones/small tablets get a lighter build: lower render scale, smaller
+// shadow map, half the crowd. IS_TOUCH alone tunes input, not quality.
+const IS_TOUCH = window.matchMedia('(pointer: coarse)').matches;
+const IS_MOBILE = IS_TOUCH && Math.min(window.screen.width, window.screen.height) <= 820;
+
 // ============================================================
 // Renderer / scene / camera
 // ============================================================
 const canvas = document.getElementById('scene');
 // logarithmic depth: the city spans >1km, and a linear depth buffer
 // z-fights the layered ground planes when zoomed far out
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, logarithmicDepthBuffer: true });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+const renderer = new THREE.WebGLRenderer({
+  canvas, antialias: true, logarithmicDepthBuffer: true, powerPreference: 'high-performance',
+});
+let pixelRatio = Math.min(window.devicePixelRatio || 1, IS_MOBILE ? 1.5 : 2);
+renderer.setPixelRatio(pixelRatio);
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.05;
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.type = IS_MOBILE ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+// every shadow caster is static: re-render the shadow map only while the
+// sun is moving or a kit is popping in, not every frame
+renderer.shadowMap.autoUpdate = false;
+let shadowFrames = 4;
+function dirtyShadows(n = 2) { shadowFrames = Math.max(shadowFrames, n); }
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color('#9db8dc');
@@ -315,7 +329,7 @@ const flagMat = new THREE.MeshStandardMaterial({ color: '#e9b23d' });
 // Seating bowl — one continuous chamfered ring
 // ============================================================
 const seatMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.85 });
-const wallMat = dayNight(new THREE.MeshStandardMaterial({ roughness: 0.9 }), '#c9c4ba', '#221636');
+const wallMat = dayNight(new THREE.MeshStandardMaterial({ roughness: 0.9 }), '#d8d5cc', '#221636');
 const roofMat = new THREE.MeshStandardMaterial({ color: '#e2e6ea', roughness: 0.5, metalness: 0.08 });   // silver deck
 const steelMat = new THREE.MeshStandardMaterial({ color: '#f4f6f8', roughness: 0.4, metalness: 0.15 });  // white truss steel
 const colMat = new THREE.MeshStandardMaterial({ color: '#d9dce0', roughness: 0.65 });
@@ -578,6 +592,332 @@ const UPPER_TOP_Y = BASE_Y + LOWER * ROW_H + 2.2 + UPPER * UP_H; // ≈ 21.2
 }
 
 // ============================================================
+// Stadium detail — ribbed facade, glass bands, gates, corner
+// towers, bowl aisles + walkway + vomitories, the south crest
+// wall and a hanging videoboard
+// ============================================================
+{
+  const glowList = [];
+  world.userData.stadiumGlow = glowList;
+  const wallH = UPPER_TOP_Y + 3.5;
+
+  // --- vertical facade ribs (skip gate + crest zones) ---
+  {
+    const spots = [];
+    ringSegs(OFF_OUTER + 1.55).forEach((s) => {
+      const n = Math.max(2, Math.round(s.len / 3.6));
+      const ax = Math.cos(s.rot), az = -Math.sin(s.rot);
+      for (let i = 0; i < n; i++) {
+        const u = ((i + 0.5) / n - 0.5) * (s.len - 1);
+        const x = s.cx + ax * u, z = s.cz + az * u;
+        if (x > 90 && Math.abs(z) < 14) continue;          // crest wall
+        if (x < -90 && Math.abs(z) < 8) continue;          // north gate
+        if (Math.abs(x) < 8 && Math.abs(z) > 74) continue; // east/west gates
+        spots.push([x, z, s.rot]);
+      }
+    });
+    const ribs = new THREE.InstancedMesh(new THREE.BoxGeometry(0.24, wallH + 0.8, 0.5), steelMat, spots.length);
+    spots.forEach(([x, z, r], i) => {
+      dummy.position.set(x, (wallH + 0.8) / 2, z);
+      dummy.rotation.set(0, r, 0);
+      dummy.scale.setScalar(1);
+      dummy.updateMatrix();
+      ribs.setMatrixAt(i, dummy.matrix);
+    });
+    world.add(ribs);
+  }
+
+  // --- concourse glass bands: street-level lobby + upper concourse ---
+  {
+    const bandMat = new THREE.MeshStandardMaterial({
+      color: '#3d4e63', roughness: 0.35, metalness: 0.2,
+      emissive: '#ffd9a4', emissiveIntensity: 0.04,
+    });
+    glowList.push({ m: bandMat, base: 0.04, night: 0.85 });
+    const bands = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), bandMat, 16);
+    ringSegs(OFF_OUTER + 1.45).forEach((s, i) => {
+      dummy.position.set(s.cx, 2.1, s.cz);
+      dummy.rotation.set(0, s.rot, 0);
+      dummy.scale.set(s.len - 2, 2.8, 0.5);
+      dummy.updateMatrix();
+      bands.setMatrixAt(i, dummy.matrix);
+      dummy.position.set(s.cx, 13.4, s.cz);
+      dummy.scale.set(s.len - 2, 2.2, 0.5);
+      dummy.updateMatrix();
+      bands.setMatrixAt(8 + i, dummy.matrix);
+    });
+    world.add(bands);
+  }
+
+  // --- gate portals (N / E / W): gold frame, purple inset, dark doors ---
+  {
+    const gold = new THREE.MeshStandardMaterial({ color: '#e9b23d', roughness: 0.55 });
+    const purple = new THREE.MeshStandardMaterial({ color: '#5f2f9e', roughness: 0.75 });
+    const door = new THREE.MeshStandardMaterial({ color: '#170f28', roughness: 0.6 });
+    const gateAt = (x, z, ry) => {
+      [[15, wallH - 3, 0.7, gold], [13.4, wallH - 4.4, 1.0, purple], [7, 4.6, 1.3, door]].forEach(([w, h, dpt, m]) => {
+        const g = new THREE.Mesh(new THREE.BoxGeometry(w, h, dpt), m);
+        g.position.set(x, h / 2 + 0.8, z);
+        g.rotation.y = ry;
+        world.add(g);
+      });
+    };
+    gateAt(0, HZ + OFF_OUTER + 1.35, 0);
+    gateAt(0, -(HZ + OFF_OUTER + 1.35), 0);
+    gateAt(-(HX + OFF_OUTER + 1.35), 0, Math.PI / 2);
+  }
+
+  // --- corner stair towers with purple caps ---
+  {
+    const towMat = new THREE.MeshStandardMaterial({ color: '#e8e6df', roughness: 0.8 });
+    const capMat = new THREE.MeshStandardMaterial({ color: '#5f2f9e', roughness: 0.7 });
+    const off = OFF_OUTER + 3;
+    const hx = HX + off, hz = HZ + off, c = CH + off * 0.586;
+    [[1, 1], [1, -1], [-1, 1], [-1, -1]].forEach(([sx, sz]) => {
+      const x = sx * (hx - c / 2), z = sz * (hz - c / 2);
+      const rot = Math.atan2(sx, sz);
+      const t = new THREE.Mesh(new THREE.BoxGeometry(10, wallH + 2.2, 10), towMat);
+      t.position.set(x, (wallH + 2.2) / 2, z);
+      t.rotation.y = rot;
+      t.castShadow = true;
+      world.add(t);
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(10.5, 1.1, 10.5), capMat);
+      cap.position.set(x, wallH + 2.2 + 0.55, z);
+      cap.rotation.y = rot;
+      world.add(cap);
+    });
+  }
+
+  // --- bowl: aisle stairs, mid walkway ring, railing, vomitories ---
+  {
+    const aisleMat = new THREE.MeshStandardMaterial({ color: '#d8d4c8', roughness: 0.9 });
+    const walkMat = new THREE.MeshStandardMaterial({ color: '#cfccc2', roughness: 0.92 });
+    const railMat = new THREE.MeshStandardMaterial({ color: '#241d33', roughness: 0.7 });
+    const vomMat = new THREE.MeshStandardMaterial({ color: '#170f28', roughness: 0.8 });
+
+    // lower-tier aisles
+    const loMid = (LOWER * ROW_D) / 2;
+    const loLen = Math.hypot(LOWER * ROW_D, LOWER * ROW_H) + 0.6;
+    const loAng = Math.atan2(LOWER * ROW_H, LOWER * ROW_D);
+    const loY = BASE_Y + (LOWER * ROW_H) / 2 + 0.22;
+    const loSpots = [];
+    ringSegs(loMid).forEach((s) => {
+      const n = Math.max(1, Math.round(s.len / 14));
+      const ax = Math.cos(s.rot), az = -Math.sin(s.rot);
+      for (let i = 0; i < n; i++) {
+        const u = ((i + 0.5) / n - 0.5) * (s.len - 3);
+        loSpots.push([s.cx + ax * u, s.cz + az * u, s.rot]);
+      }
+    });
+    const loAisles = new THREE.InstancedMesh(new THREE.BoxGeometry(1.1, 0.14, loLen), aisleMat, loSpots.length);
+    loSpots.forEach(([x, z, r], i) => {
+      dummy.position.set(x, loY, z);
+      dummy.rotation.set(-loAng, r, 0);
+      dummy.scale.setScalar(1);
+      dummy.updateMatrix();
+      loAisles.setMatrixAt(i, dummy.matrix);
+    });
+    world.add(loAisles);
+
+    // upper-tier aisles + vomitories (upper deck doesn't exist behind The Wall)
+    const OFF_U0 = LOWER * ROW_D + 2.4, Y_U0 = BASE_Y + LOWER * ROW_H + 2.2;
+    const upMid = OFF_U0 + (UPPER * UP_D) / 2;
+    const upLen = Math.hypot(UPPER * UP_D, UPPER * UP_H) + 0.6;
+    const upAng = Math.atan2(UPPER * UP_H, UPPER * UP_D);
+    const upY = Y_U0 + (UPPER * UP_H) / 2 + 0.24;
+    const upSpots = [], vomSpots = [];
+    ringSegs(upMid).forEach((s) => {
+      if (s.north) return;
+      const n = Math.max(1, Math.round(s.len / 16));
+      const ax = Math.cos(s.rot), az = -Math.sin(s.rot);
+      for (let i = 0; i < n; i++) {
+        const u = ((i + 0.5) / n - 0.5) * (s.len - 3);
+        upSpots.push([s.cx + ax * u, s.cz + az * u, s.rot]);
+        if (i < n - 1) {
+          const uv = ((i + 1) / n - 0.5) * (s.len - 3);
+          vomSpots.push([s.cx + ax * uv, s.cz + az * uv, s.rot]);
+        }
+      }
+    });
+    const upAisles = new THREE.InstancedMesh(new THREE.BoxGeometry(1.1, 0.14, upLen), aisleMat, upSpots.length);
+    upSpots.forEach(([x, z, r], i) => {
+      dummy.position.set(x, upY, z);
+      dummy.rotation.set(-upAng, r, 0);
+      dummy.scale.setScalar(1);
+      dummy.updateMatrix();
+      upAisles.setMatrixAt(i, dummy.matrix);
+    });
+    world.add(upAisles);
+
+    // scale vomitory ring positions inward to the walkway face
+    const vomOff = OFF_U0 - 0.4;
+    const voms = new THREE.InstancedMesh(new THREE.BoxGeometry(2.4, 2.0, 0.5), vomMat, vomSpots.length);
+    vomSpots.forEach(([x, z, r], i) => {
+      const nx = Math.sin(r), nz = Math.cos(r);
+      dummy.position.set(x - nx * (upMid - vomOff), LOWER_TOP_Y + 1.2, z - nz * (upMid - vomOff));
+      dummy.rotation.set(0, r, 0);
+      dummy.scale.setScalar(1);
+      dummy.updateMatrix();
+      voms.setMatrixAt(i, dummy.matrix);
+    });
+    world.add(voms);
+
+    // walkway ring + front railing between the tiers
+    const walk = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), walkMat, 8);
+    const rails = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), railMat, 16);
+    ringSegs(LOWER * ROW_D + 1.1).forEach((s, i) => {
+      dummy.position.set(s.cx, LOWER_TOP_Y + 0.18, s.cz);
+      dummy.rotation.set(0, s.rot, 0);
+      dummy.scale.set(s.len + 0.2, 0.36, 2.4);
+      dummy.updateMatrix();
+      walk.setMatrixAt(i, dummy.matrix);
+    });
+    ringSegs(LOWER * ROW_D - 0.1).forEach((s, i) => {
+      dummy.position.set(s.cx, LOWER_TOP_Y + 0.75, s.cz);
+      dummy.rotation.set(0, s.rot, 0);
+      dummy.scale.set(s.len, 0.7, 0.07);
+      dummy.updateMatrix();
+      rails.setMatrixAt(i, dummy.matrix);
+    });
+    ringSegs(-0.55).forEach((s, i) => {          // pitch-side parapet rail
+      dummy.position.set(s.cx, BASE_Y + 0.28, s.cz);
+      dummy.rotation.set(0, s.rot, 0);
+      dummy.scale.set(s.len + 0.2, 0.5, 0.06);
+      dummy.updateMatrix();
+      rails.setMatrixAt(8 + i, dummy.matrix);
+    });
+    world.add(walk, rails);
+  }
+
+  // --- south crest wall: lion emblem + wordmark facing the city ---
+  {
+    const [cv, ctx] = makeCanvas(1024, 512);
+    function drawCrest() {
+      const grd = ctx.createLinearGradient(0, 0, 0, 512);
+      grd.addColorStop(0, '#46207a');
+      grd.addColorStop(1, '#2c1150');
+      ctx.fillStyle = grd;
+      ctx.fillRect(0, 0, 1024, 512);
+      ctx.strokeStyle = '#e9b23d';
+      ctx.lineWidth = 10;
+      ctx.strokeRect(18, 18, 988, 476);
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#f3ede2';
+      ctx.font = '900 66px Archivo, Arial, sans-serif';
+      ctx.fillText('INTER.CO STADIUM', 512, 108);
+      // gold crest shield
+      const cx = 512, cy = 310;
+      ctx.fillStyle = '#e9b23d';
+      ctx.beginPath();
+      ctx.moveTo(cx - 118, cy - 118);
+      ctx.lineTo(cx + 118, cy - 118);
+      ctx.lineTo(cx + 118, cy + 40);
+      ctx.quadraticCurveTo(cx + 118, cy + 118, cx, cy + 160);
+      ctx.quadraticCurveTo(cx - 118, cy + 118, cx - 118, cy + 40);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#ffd06b';
+      ctx.lineWidth = 7;
+      ctx.stroke();
+      // purple lion: crown, mane spikes, face
+      ctx.fillStyle = '#3a1a66';
+      for (let i = 0; i < 3; i++) {
+        const tx = cx - 36 + i * 36;
+        ctx.beginPath();
+        ctx.moveTo(tx - 12, cy - 96);
+        ctx.lineTo(tx, cy - 122);
+        ctx.lineTo(tx + 12, cy - 96);
+        ctx.closePath();
+        ctx.fill();
+      }
+      for (let i = 0; i < 12; i++) {
+        const a = (i / 12) * Math.PI * 2;
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(a) * 52, cy + 6 + Math.sin(a) * 52);
+        ctx.lineTo(cx + Math.cos(a + 0.14) * 84, cy + 6 + Math.sin(a + 0.14) * 84);
+        ctx.lineTo(cx + Math.cos(a + 0.28) * 52, cy + 6 + Math.sin(a + 0.28) * 52);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.beginPath();
+      ctx.arc(cx, cy + 6, 46, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#e9b23d';
+      ctx.beginPath();
+      ctx.arc(cx - 16, cy - 6, 7, 0, Math.PI * 2);
+      ctx.arc(cx + 16, cy - 6, 7, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(cx - 11, cy + 18);
+      ctx.lineTo(cx + 11, cy + 18);
+      ctx.lineTo(cx, cy + 34);
+      ctx.closePath();
+      ctx.fill();
+    }
+    drawCrest();
+    const crestTex = new THREE.CanvasTexture(cv);
+    crestTex.colorSpace = THREE.SRGBColorSpace;
+    crestTex.anisotropy = 8;
+    const crestMat = new THREE.MeshStandardMaterial({
+      map: crestTex, roughness: 0.7,
+      emissive: '#ffffff', emissiveMap: crestTex, emissiveIntensity: 0.06,
+    });
+    glowList.push({ m: crestMat, base: 0.06, night: 0.5 });
+    const crest = new THREE.Mesh(new THREE.PlaneGeometry(26, 13), crestMat);
+    crest.position.set(HX + OFF_OUTER + 1.6, 13.2, 0);
+    crest.rotation.y = Math.PI / 2;
+    world.add(crest);
+    if (document.fonts && document.fonts.ready) {
+      document.fonts.ready.then(() => { drawCrest(); crestTex.needsUpdate = true; });
+    }
+  }
+
+  // --- videoboard hung from the south roof, facing the pitch ---
+  {
+    const [cv, ctx] = makeCanvas(768, 256);
+    function drawBoard() {
+      ctx.fillStyle = '#0d0a18';
+      ctx.fillRect(0, 0, 768, 256);
+      ctx.fillStyle = '#e9b23d';
+      ctx.fillRect(0, 0, 768, 38);
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#1d0f38';
+      ctx.font = '900 26px Archivo, Arial, sans-serif';
+      ctx.fillText('INTER.CO STADIUM', 384, 28);
+      ctx.fillStyle = '#f3ede2';
+      ctx.font = '900 84px Archivo, Arial, sans-serif';
+      ctx.fillText('ORL 2 : 1 MIA', 384, 150);
+      ctx.fillStyle = '#e9b23d';
+      ctx.font = '600 40px "IBM Plex Mono", monospace';
+      ctx.fillText('78:14', 384, 210);
+      ctx.fillStyle = '#5f2f9e';
+      ctx.fillRect(0, 236, 768, 20);
+    }
+    drawBoard();
+    const boardTex2 = new THREE.CanvasTexture(cv);
+    boardTex2.colorSpace = THREE.SRGBColorSpace;
+    const boardMat2 = new THREE.MeshStandardMaterial({
+      map: boardTex2, roughness: 0.5,
+      emissive: '#ffffff', emissiveMap: boardTex2, emissiveIntensity: 0.45,
+    });
+    glowList.push({ m: boardMat2, base: 0.45, night: 0.7 });
+    const board = new THREE.Mesh(new THREE.PlaneGeometry(21, 7), boardMat2);
+    board.position.set(HX + 20.5, 23.2, 0);
+    board.rotation.y = -Math.PI / 2;
+    world.add(board);
+    const strutMat = new THREE.MeshStandardMaterial({ color: '#241d33', roughness: 0.6 });
+    [-6, 6].forEach((z) => {
+      const st = new THREE.Mesh(new THREE.BoxGeometry(0.26, 1.6, 0.26), strutMat);
+      st.position.set(HX + 20.5, 27.4, z);
+      world.add(st);
+    });
+    if (document.fonts && document.fonts.ready) {
+      document.fonts.ready.then(() => { drawBoard(); boardTex2.needsUpdate = true; });
+    }
+  }
+}
+
+// ============================================================
 // Twinkle-point shader (phones, windows, street lights)
 // ============================================================
 function twinkleMaterial(color, size, alpha) {
@@ -632,7 +972,7 @@ function makePoints(pos, ph, color, size, alpha) {
 // phone-light twinkles scattered across the bowl rows (night)
 const phonePts = (() => {
   const pos = [], ph = [];
-  for (let i = 0; i < 2000; i++) {
+  for (let i = 0; i < 3200; i++) {
     const s = rowSpots[Math.floor(rng() * rowSpots.length)];
     const u = (rng() - 0.5) * 0.94 * s.len;
     pos.push(s.x + Math.cos(s.rot) * u, s.y, s.z - Math.sin(s.rot) * u);
@@ -1778,7 +2118,7 @@ world.add(concertKit);
     beams.add(holder);
   }
 
-  const N = 5400;
+  const N = 9500;
   const bodies = new THREE.InstancedMesh(
     new THREE.CylinderGeometry(0.16, 0.26, 1.55, 6),
     new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.9 }), N);
@@ -1793,6 +2133,7 @@ world.add(concertKit);
     const x = 33 - t * 76 + (rng() - 0.5) * 2.5;
     const zSpread = lerp(15, 30, t);
     const z = (rng() * 2 - 1) * zSpread;
+    if (x > -7.6 && x < -0.4 && Math.abs(z) < 4.2) { i--; continue; } // FOH riser footprint
     const s = 0.86 + rng() * 0.3;
     dummy.position.set(x, (1.55 * s) / 2 + 0.12, z);
     dummy.scale.set(s, s, s);
@@ -1811,19 +2152,25 @@ world.add(concertKit);
   heads.instanceColor.needsUpdate = true;
   concertKit.add(bodies, heads);
 
-  // seated crowd filling the bowl — the packed-stadium look from the night photo
-  const SEATED = 8200;
+  // seated crowd packing every bowl row shoulder-to-shoulder — sold-out look
+  const seatPal = [...bodyPal, '#5f2f9e', '#4b2382', '#3d2f52'];
+  const seatSpots = [];
+  rowSpots.forEach((sp) => {
+    const count = Math.max(2, Math.round((sp.len * 0.95) / 0.58));
+    for (let k = 0; k < count; k++) {
+      const u = ((k + 0.5) / count - 0.5) * 0.95 * sp.len + (rng() - 0.5) * 0.2;
+      seatSpots.push(sp.x + Math.cos(sp.rot) * u, sp.y - 0.12, sp.z - Math.sin(sp.rot) * u);
+    }
+  });
+  const SEATED = seatSpots.length / 3;
   const seated = new THREE.InstancedMesh(
     new THREE.CylinderGeometry(0.15, 0.19, 0.85, 5),
     new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.9 }),
     SEATED
   );
-  const seatPal = [...bodyPal, '#5f2f9e', '#4b2382', '#3d2f52'];
   for (let i = 0; i < SEATED; i++) {
-    const sp = rowSpots[Math.floor(rng() * rowSpots.length)];
-    const u = (rng() - 0.5) * 0.95 * sp.len;
     const sc = 0.85 + rng() * 0.3;
-    dummy.position.set(sp.x + Math.cos(sp.rot) * u, sp.y - 0.12, sp.z - Math.sin(sp.rot) * u);
+    dummy.position.set(seatSpots[i * 3], seatSpots[i * 3 + 1], seatSpots[i * 3 + 2]);
     dummy.rotation.set(0, rng() * Math.PI * 2, 0);
     dummy.scale.set(sc, sc, sc);
     dummy.updateMatrix();
@@ -1833,6 +2180,41 @@ world.add(concertKit);
   }
   seated.instanceColor.needsUpdate = true;
   concertKit.add(seated);
+
+  // GPU crowd motion — per-instance phase hashed from position, patched into the
+  // standard material so 35k+ people animate with zero per-frame CPU work.
+  // Pit: beat-synced pogo (bigger near the stage) + idle sway.
+  // Bowl: constant bob + a rolling stadium wave circling every ~7s.
+  const crowdU = { uTime: { value: 0 }, uEnergy: { value: 1 } };
+  concertKit.userData.crowdU = crowdU;
+  const HASH = `
+    vec2 ip = vec2(instanceMatrix[3].x, instanceMatrix[3].z);
+    float h1 = fract(sin(dot(ip, vec2(127.1, 311.7))) * 43758.5453);
+    float h2 = fract(sin(dot(ip, vec2(269.5, 183.3))) * 43758.5453);`;
+  const PIT_MOVE = HASH + `
+    float beat = sin(uTime * 4.6 + h1 * 2.8);
+    float amp = (0.10 + h2 * 0.32) * (0.4 + 0.6 * smoothstep(-46.0, 30.0, ip.x)) * uEnergy;
+    transformed.y += max(0.0, beat) * amp;
+    transformed.x += sin(uTime * 2.1 + h1 * 6.2832) * 0.05;
+    transformed.z += cos(uTime * 1.7 + h2 * 6.2832) * 0.05;`;
+  const BOWL_MOVE = HASH + `
+    float wave = smoothstep(0.90, 0.995, sin(atan(ip.y, ip.x) - uTime * 0.85));
+    transformed.y += max(0.0, sin(uTime * 4.6 + h1 * 3.4)) * (0.04 + 0.11 * h2) * uEnergy + wave * 0.55;
+    transformed.x += sin(uTime * 1.9 + h1 * 6.2832) * 0.035;
+    transformed.z += cos(uTime * 1.6 + h2 * 6.2832) * 0.035;`;
+  const animateCrowd = (mat, move) => {
+    mat.onBeforeCompile = (sh) => {
+      sh.uniforms.uTime = crowdU.uTime;
+      sh.uniforms.uEnergy = crowdU.uEnergy;
+      sh.vertexShader = sh.vertexShader
+        .replace('#include <common>', '#include <common>\nuniform float uTime;\nuniform float uEnergy;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>' + move);
+    };
+    mat.customProgramCacheKey = () => move;
+  };
+  animateCrowd(bodies.material, PIT_MOVE);
+  animateCrowd(heads.material, PIT_MOVE);
+  animateCrowd(seated.material, BOWL_MOVE);
 }
 hideGroup(concertKit);
 
@@ -2189,6 +2571,7 @@ renderer.setAnimationLoop(() => {
       : lerp(0.06, 1, n) * (p.userData.base ?? 1);
   });
   (world.userData.cityFacadeMats || []).forEach((m) => (m.emissiveIntensity = n * 1.25));
+  (world.userData.stadiumGlow || []).forEach((g) => (g.m.emissiveIntensity = g.base + n * g.night));
   cloudMat.opacity = lerp(0.95, 0.06, n);
   clouds.children.forEach((c) => {
     c.position.x += c.userData.speed * dt;
@@ -2224,6 +2607,12 @@ renderer.setAnimationLoop(() => {
   cranes.forEach((cr, i) => { cr.rotation.y = t * 0.05 + i * 2.1; });
   if (concertKit.userData.led) {
     concertKit.userData.led.material.emissiveIntensity = lerp(0.35, 1.5, n);
+  }
+
+  // ---- crowd motion (GPU) — energy ramps up at night ----
+  if (concertKit.userData.crowdU) {
+    concertKit.userData.crowdU.uTime.value = t;
+    concertKit.userData.crowdU.uEnergy.value = 0.55 + 0.45 * n;
   }
 
   // ---- concert beams sway ----
