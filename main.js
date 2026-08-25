@@ -69,6 +69,10 @@ controls.maxPolarAngle = Math.PI * 0.494;
 controls.minDistance = 22;
 controls.maxDistance = 560;
 controls.target.set(0, 4, 0);
+if (IS_TOUCH) {
+  controls.enablePan = false; // two fingers = pinch zoom only; camera chips re-frame
+  controls.rotateSpeed = 0.8;
+}
 
 // ============================================================
 // Lights + day/night rig
@@ -79,7 +83,7 @@ scene.add(hemi);
 const sun = new THREE.DirectionalLight('#fff2d9', 2.6);
 sun.position.set(140, 180, 80);
 sun.castShadow = true;
-sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.mapSize.set(IS_MOBILE ? 1024 : 2048, IS_MOBILE ? 1024 : 2048);
 sun.shadow.camera.left = -230; sun.shadow.camera.right = 230;
 sun.shadow.camera.top = 230; sun.shadow.camera.bottom = -230;
 sun.shadow.camera.far = 600;
@@ -171,7 +175,7 @@ const [pitchCv, pitchCtx] = makeCanvas(2100, 1360);
 drawPitch(pitchCtx, 2100, 1360);
 const pitchTex = new THREE.CanvasTexture(pitchCv);
 pitchTex.colorSpace = THREE.SRGBColorSpace;
-pitchTex.anisotropy = 8;
+pitchTex.anisotropy = IS_MOBILE ? 4 : 8;
 
 // ---- ad board ribbon ----
 function drawBoards(ctx, W, H) {
@@ -972,7 +976,7 @@ function makePoints(pos, ph, color, size, alpha) {
 // phone-light twinkles scattered across the bowl rows (night)
 const phonePts = (() => {
   const pos = [], ph = [];
-  for (let i = 0; i < 3200; i++) {
+  for (let i = 0; i < 5400; i++) {
     const s = rowSpots[Math.floor(rng() * rowSpots.length)];
     const u = (rng() - 0.5) * 0.94 * s.len;
     pos.push(s.x + Math.cos(s.rot) * u, s.y, s.z - Math.sin(s.rot) * u);
@@ -2118,21 +2122,22 @@ world.add(concertKit);
     beams.add(holder);
   }
 
-  const N = 9500;
+  // GA crowd covering the WHOLE floor — barrier line back to the far wall,
+  // full width, minus chamfered back corners and the FOH riser.
+  const N = IS_MOBILE ? 11000 : 26000;
   const bodies = new THREE.InstancedMesh(
     new THREE.CylinderGeometry(0.16, 0.26, 1.55, 6),
     new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.9 }), N);
   const heads = new THREE.InstancedMesh(
-    new THREE.SphereGeometry(0.16, 6, 5),
+    new THREE.SphereGeometry(0.16, 5, 4),
     new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.8 }), N);
   const bodyPal = ['#2b2b3a', '#3d2f52', '#513a2c', '#23383a', '#4a2440', '#33334a', '#5a4632', '#20242c'];
   const skinPal = ['#8d5a3b', '#c58c60', '#5c3a26', '#e0ac84', '#a9714b', '#3e2a1c'];
   const col = new THREE.Color();
   for (let i = 0; i < N; i++) {
-    const t = Math.pow(rng(), 1.45);
-    const x = 33 - t * 76 + (rng() - 0.5) * 2.5;
-    const zSpread = lerp(15, 30, t);
-    const z = (rng() * 2 - 1) * zSpread;
+    const x = 34.5 - Math.pow(rng(), 1.15) * 92; // slight front-of-stage bias
+    const z = (rng() * 2 - 1) * 41.9;
+    if (Math.abs(x) + Math.abs(z) > 89.5) { i--; continue; }          // chamfered corners
     if (x > -7.6 && x < -0.4 && Math.abs(z) < 4.2) { i--; continue; } // FOH riser footprint
     const s = 0.86 + rng() * 0.3;
     dummy.position.set(x, (1.55 * s) / 2 + 0.12, z);
@@ -2155,8 +2160,9 @@ world.add(concertKit);
   // seated crowd packing every bowl row shoulder-to-shoulder — sold-out look
   const seatPal = [...bodyPal, '#5f2f9e', '#4b2382', '#3d2f52'];
   const seatSpots = [];
+  const SEAT_STEP = IS_MOBILE ? 0.65 : 0.36; // sparser rows on phones
   rowSpots.forEach((sp) => {
-    const count = Math.max(2, Math.round((sp.len * 0.95) / 0.58));
+    const count = Math.max(2, Math.round((sp.len * 0.95) / SEAT_STEP));
     for (let k = 0; k < count; k++) {
       const u = ((k + 0.5) / count - 0.5) * 0.95 * sp.len + (rng() - 0.5) * 0.2;
       seatSpots.push(sp.x + Math.cos(sp.rot) * u, sp.y - 0.12, sp.z - Math.sin(sp.rot) * u);
@@ -2193,7 +2199,7 @@ world.add(concertKit);
     float h2 = fract(sin(dot(ip, vec2(269.5, 183.3))) * 43758.5453);`;
   const PIT_MOVE = HASH + `
     float beat = sin(uTime * 4.6 + h1 * 2.8);
-    float amp = (0.10 + h2 * 0.32) * (0.4 + 0.6 * smoothstep(-46.0, 30.0, ip.x)) * uEnergy;
+    float amp = (0.10 + h2 * 0.32) * (0.4 + 0.6 * smoothstep(-58.0, 30.0, ip.x)) * uEnergy;
     transformed.y += max(0.0, beat) * amp;
     transformed.x += sin(uTime * 2.1 + h1 * 6.2832) * 0.05;
     transformed.z += cos(uTime * 1.7 + h2 * 6.2832) * 0.05;`;
@@ -2218,152 +2224,590 @@ world.add(concertKit);
 }
 hideGroup(concertKit);
 
+// ============================================================
+// Ambient people — shared builders for the daytime event crowds
+// ============================================================
+const personBodyGeo = new THREE.CylinderGeometry(0.16, 0.24, 1.45, 6);
+const personHeadGeo = new THREE.SphereGeometry(0.15, 6, 5);
+const SKIN_PAL = ['#8d5a3b', '#c58c60', '#5c3a26', '#e0ac84', '#a9714b', '#3e2a1c'];
+const FLOOR = 0.17; // top surface of a deployed TerraCover panel
+
+// walkable-aisle lattice: nodes at every (x, z) intersection, edges along the
+// aisles; crossXs restricts north–south links to the given aisle columns
+function aisleGraph(xs, zs, crossXs = null) {
+  const nodes = [], adj = [];
+  for (let zi = 0; zi < zs.length; zi++) {
+    for (let xi = 0; xi < xs.length; xi++) { nodes.push({ x: xs[xi], z: zs[zi] }); adj.push([]); }
+  }
+  const id = (xi, zi) => zi * xs.length + xi;
+  const link = (a, b) => { adj[a].push(b); adj[b].push(a); };
+  for (let zi = 0; zi < zs.length; zi++)
+    for (let xi = 0; xi < xs.length - 1; xi++) link(id(xi, zi), id(xi + 1, zi));
+  for (let xi = 0; xi < xs.length; xi++) {
+    if (crossXs && !crossXs.includes(xs[xi])) continue;
+    for (let zi = 0; zi < zs.length - 1; zi++) link(id(xi, zi), id(xi, zi + 1));
+  }
+  return { nodes, adj };
+}
+
+// crowd wandering node-to-node along the aisle graph, so nobody clips through
+// a booth; walkers bob as they go and pause now and then to browse
+function makeWalkers(parent, graph, count, palette, sMin = 0.85, sRange = 0.28) {
+  const bodies = new THREE.InstancedMesh(
+    personBodyGeo, new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.9 }), count);
+  const heads = new THREE.InstancedMesh(
+    personHeadGeo, new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.8 }), count);
+  const { nodes, adj } = graph;
+  const col = new THREE.Color();
+  const ppl = [];
+  for (let i = 0; i < count; i++) {
+    const a = Math.floor(rng() * nodes.length);
+    const b = adj[a][Math.floor(rng() * adj[a].length)];
+    ppl.push({
+      a, b, u: rng(),
+      len: Math.hypot(nodes[b].x - nodes[a].x, nodes[b].z - nodes[a].z),
+      speed: 1.0 + rng() * 0.9,
+      s: sMin + rng() * sRange,
+      phase: rng() * Math.PI * 2,
+      pause: 0,
+    });
+    col.set(palette[Math.floor(rng() * palette.length)]);
+    bodies.setColorAt(i, col);
+    heads.setColorAt(i, col.set(SKIN_PAL[Math.floor(rng() * SKIN_PAL.length)]));
+  }
+  bodies.instanceColor.needsUpdate = true;
+  heads.instanceColor.needsUpdate = true;
+  parent.add(bodies, heads);
+
+  return {
+    update(t, dt) {
+      for (let i = 0; i < ppl.length; i++) {
+        const w = ppl[i];
+        if (w.pause > 0) w.pause -= dt;
+        else {
+          w.u += (dt * w.speed) / w.len;
+          if (w.u >= 1) {
+            const prev = w.a;
+            w.a = w.b;
+            const nb = adj[w.b];
+            let next = nb[Math.floor(Math.random() * nb.length)];
+            if (nb.length > 1 && next === prev) next = nb[(nb.indexOf(prev) + 1) % nb.length];
+            w.b = next;
+            w.len = Math.hypot(nodes[w.b].x - nodes[w.a].x, nodes[w.b].z - nodes[w.a].z);
+            w.u = 0;
+            if (Math.random() < 0.16) w.pause = 1 + Math.random() * 3;
+          }
+        }
+        const na = nodes[w.a], nb = nodes[w.b];
+        const bob = w.pause > 0 ? 0 : Math.sin(t * 5.5 * w.speed + w.phase) * 0.05;
+        dummy.position.set(
+          na.x + (nb.x - na.x) * w.u,
+          (1.45 * w.s) / 2 + FLOOR + bob,
+          na.z + (nb.z - na.z) * w.u
+        );
+        dummy.rotation.set(0, w.phase, 0);
+        dummy.scale.set(w.s, w.s, w.s);
+        dummy.updateMatrix();
+        bodies.setMatrixAt(i, dummy.matrix);
+        dummy.position.y = 1.45 * w.s + FLOOR + 0.04 + bob;
+        dummy.updateMatrix();
+        heads.setMatrixAt(i, dummy.matrix);
+      }
+      bodies.instanceMatrix.needsUpdate = true;
+      heads.instanceMatrix.needsUpdate = true;
+    },
+  };
+}
+
+// static people (vendors behind counters, browsers at booth fronts)
+function makeStanders(parent, spots, palette) {
+  const bodies = new THREE.InstancedMesh(
+    personBodyGeo, new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.9 }), spots.length);
+  const heads = new THREE.InstancedMesh(
+    personHeadGeo, new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.8 }), spots.length);
+  const col = new THREE.Color();
+  spots.forEach((sp, i) => {
+    const s = 0.85 + rng() * 0.28;
+    dummy.position.set(sp.x, (1.45 * s) / 2 + FLOOR, sp.z);
+    dummy.rotation.set(0, rng() * Math.PI * 2, 0);
+    dummy.scale.set(s, s, s);
+    dummy.updateMatrix();
+    bodies.setMatrixAt(i, dummy.matrix);
+    dummy.position.y = 1.45 * s + FLOOR + 0.04;
+    dummy.updateMatrix();
+    heads.setMatrixAt(i, dummy.matrix);
+    col.set(palette[Math.floor(rng() * palette.length)]);
+    bodies.setColorAt(i, col);
+    heads.setColorAt(i, col.set(SKIN_PAL[Math.floor(rng() * SKIN_PAL.length)]));
+  });
+  bodies.instanceColor.needsUpdate = true;
+  heads.instanceColor.needsUpdate = true;
+  parent.add(bodies, heads);
+}
+
 // ---------- EXPO ----------
 const expoKit = new THREE.Group();
 world.add(expoKit);
 {
+  const pal = ['#e9b23d', '#6b3fa0', '#2ec4b6', '#ff6b5e', '#4ea8de'];
+  const col = new THREE.Color();
+
+  // booth grid — varied heights, branded fascias, welcome desk on the open side
   const spots = [];
   for (let x = -44; x <= 28; x += 8) {
     for (let z = -26; z <= 26; z += 8.6) {
       if (Math.abs(z) < 3.4) continue;
       if (x > -14 && x < 6 && Math.abs(z) < 11) continue;
-      spots.push([x + (rng() - 0.5) * 0.6, z + (rng() - 0.5) * 0.6]);
+      spots.push({
+        x: x + (rng() - 0.5) * 0.5,
+        z: z + (rng() - 0.5) * 0.5,
+        h: 2.1 + rng() * (rng() < 0.14 ? 2.3 : 0.9),
+        f: rng() < 0.5 ? 1 : -1,
+      });
     }
   }
-  const bodies = new THREE.InstancedMesh(
-    new THREE.BoxGeometry(3, 2.5, 3),
-    new THREE.MeshStandardMaterial({ color: '#efece4', roughness: 0.8 }),
-    spots.length
-  );
+  const boothGeo = new THREE.BoxGeometry(3, 1, 3);
+  boothGeo.translate(0, 0.5, 0);
+  const bodies = new THREE.InstancedMesh(boothGeo,
+    new THREE.MeshStandardMaterial({ color: '#efece4', roughness: 0.8 }), spots.length);
   bodies.castShadow = true;
-  const tops = new THREE.InstancedMesh(
-    new THREE.BoxGeometry(3.4, 0.3, 3.4),
-    new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.6 }),
-    spots.length
-  );
-  const pal = ['#e9b23d', '#6b3fa0', '#2ec4b6', '#ff6b5e', '#4ea8de'];
-  const col = new THREE.Color();
-  spots.forEach(([x, z], i) => {
-    dummy.position.set(x, 1.34, z);
+  const tops = new THREE.InstancedMesh(new THREE.BoxGeometry(3.4, 0.3, 3.4),
+    new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.6 }), spots.length);
+  const desks = new THREE.InstancedMesh(new THREE.BoxGeometry(1.7, 0.85, 0.65),
+    new THREE.MeshStandardMaterial({ color: '#f6f3ea', roughness: 0.7 }), spots.length);
+  spots.forEach((sp, i) => {
+    dummy.position.set(sp.x, 0.14, sp.z);
     dummy.rotation.set(0, 0, 0);
-    dummy.scale.setScalar(1);
+    dummy.scale.set(1, sp.h, 1);
     dummy.updateMatrix();
     bodies.setMatrixAt(i, dummy.matrix);
-    dummy.position.y = 2.75;
+    dummy.position.set(sp.x, 0.14 + sp.h + 0.15, sp.z);
+    dummy.scale.setScalar(1);
     dummy.updateMatrix();
     tops.setMatrixAt(i, dummy.matrix);
     tops.setColorAt(i, col.set(pal[i % pal.length]));
+    dummy.position.set(sp.x + (rng() - 0.5) * 1.2, FLOOR + 0.42, sp.z + sp.f * 2.35);
+    dummy.updateMatrix();
+    desks.setMatrixAt(i, dummy.matrix);
   });
   tops.instanceColor.needsUpdate = true;
-  expoKit.add(bodies, tops);
+  expoKit.add(bodies, tops, desks);
 
+  // carpet runners along the main circulation aisles
+  const runner = new THREE.Mesh(new THREE.BoxGeometry(82, 0.05, 6),
+    new THREE.MeshStandardMaterial({ color: '#c9982f', roughness: 0.95 }));
+  runner.position.set(-8, FLOOR + 0.03, 0);
+  runner.receiveShadow = true;
+  expoKit.add(runner);
+  const carpetPurple = new THREE.MeshStandardMaterial({ color: '#53357e', roughness: 0.95 });
+  [-24, 16].forEach((x) => {
+    const r = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.05, 56), carpetPurple);
+    r.position.set(x, FLOOR + 0.042, 0);
+    r.receiveShadow = true;
+    expoKit.add(r);
+  });
+
+  // hall banners hung over the gold aisle — they sway gently in the loop
+  function hallBannerTex(label, bg) {
+    const [cv, ctx] = makeCanvas(192, 288);
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, 192, 288);
+    ctx.strokeStyle = 'rgba(255,255,255,0.8)';
+    ctx.lineWidth = 5;
+    ctx.strokeRect(10, 10, 172, 268);
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.font = '600 22px "IBM Plex Mono", monospace';
+    ctx.fillText('HALL', 96, 56);
+    ctx.font = '900 128px Archivo, Arial, sans-serif';
+    ctx.fillText(label, 96, 178);
+    ctx.font = '600 17px "IBM Plex Mono", monospace';
+    ctx.fillText('INTER.CO EXPO', 96, 254);
+    const t = new THREE.CanvasTexture(cv);
+    t.colorSpace = THREE.SRGBColorSpace;
+    return t;
+  }
+  const banners = [];
+  const cableMat = new THREE.MeshStandardMaterial({ color: '#241a3a', roughness: 0.6 });
+  ['A', 'B', 'C', 'D', 'E'].forEach((L, i) => {
+    const g = new THREE.Group();
+    g.position.set(-40 + i * 16, 14.2, 0);
+    const tex = hallBannerTex(L, pal[i % pal.length]);
+    const plane = new THREE.Mesh(
+      new THREE.PlaneGeometry(3.4, 5.1),
+      new THREE.MeshStandardMaterial({
+        map: tex, emissive: '#ffffff', emissiveMap: tex, emissiveIntensity: 0.22,
+        side: THREE.DoubleSide, roughness: 0.8,
+      })
+    );
+    plane.position.y = -2.55;
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.12, 0.12), cableMat);
+    g.add(plane, bar);
+    [-1.6, 1.6].forEach((cx) => {
+      const c = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 8, 4), cableMat);
+      c.position.set(cx, 4, 0);
+      g.add(c);
+    });
+    banners.push(g);
+    expoKit.add(g);
+  });
+  expoKit.userData.banners = banners;
+
+  // gold pavilion + rotating show-car turntable at the heart of the floor
   const pav = new THREE.Mesh(new THREE.BoxGeometry(17, 0.6, 11), new THREE.MeshStandardMaterial({ color: '#e9b23d', roughness: 0.5 }));
   pav.position.set(-4, 5.6, 0);
   pav.castShadow = true;
   expoKit.add(pav);
   const pc = new THREE.MeshStandardMaterial({ color: '#241a3a', roughness: 0.7 });
-  [[-11, -4.5], [-11, 4.5], [3, -4.5], [3, 4.5]].forEach(([x, z]) => {
+  [[-11, -5.2], [-11, 5.2], [3, -5.2], [3, 5.2]].forEach(([x, z]) => {
     const c = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 5.4, 8), pc);
     c.position.set(x, 2.7, z);
     expoKit.add(c);
   });
+
+  const turn = new THREE.Group();
+  turn.position.set(-4, FLOOR, 0);
+  const platter = new THREE.Mesh(new THREE.CylinderGeometry(2.7, 2.9, 0.4, 28),
+    new THREE.MeshStandardMaterial({ color: '#1c1428', roughness: 0.4, metalness: 0.3 }));
+  platter.position.y = 0.2;
+  platter.castShadow = true;
+  turn.add(platter);
+  // moving parts never cast: the shadow map only re-renders when flagged
+  const carBody = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.55, 1.65),
+    new THREE.MeshStandardMaterial({ color: '#c33d4e', roughness: 0.25, metalness: 0.55 }));
+  carBody.position.y = 0.9;
+  const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.5, 1.45),
+    new THREE.MeshStandardMaterial({ color: '#141a26', roughness: 0.15, metalness: 0.6 }));
+  cabin.position.set(-0.25, 1.35, 0);
+  const wheelGeo = new THREE.CylinderGeometry(0.34, 0.34, 0.24, 12);
+  const wheelMat = new THREE.MeshStandardMaterial({ color: '#101014', roughness: 0.8 });
+  [[-1.15, -0.75], [-1.15, 0.75], [1.15, -0.75], [1.15, 0.75]].forEach(([wx, wz]) => {
+    const w = new THREE.Mesh(wheelGeo, wheelMat);
+    w.rotation.x = Math.PI / 2;
+    w.position.set(wx, 0.74, wz);
+    turn.add(w);
+  });
+  turn.add(carBody, cabin);
+  expoKit.add(turn);
+  expoKit.userData.turn = turn;
+
+  // service forklifts looping the perimeter lane
+  const XMIN = -50, XMAX = 34, ZL = 29.4;
+  const LX = XMAX - XMIN, LZP = ZL * 2, PERIM = 2 * (LX + LZP);
+  const beaconMat = new THREE.MeshStandardMaterial({ color: '#ffb020', emissive: '#ffb020', emissiveIntensity: 1.6 });
+  function makeForklift() {
+    const g = new THREE.Group();
+    const amber = new THREE.MeshStandardMaterial({ color: '#e9a02c', roughness: 0.55 });
+    const darkM = new THREE.MeshStandardMaterial({ color: '#1b1626', roughness: 0.7 });
+    const body = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.85, 1.6), amber);
+    body.position.y = 0.72;
+    g.add(body);
+    const cageTop = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.08, 1.0), darkM);
+    cageTop.position.set(0, 1.95, -0.15);
+    g.add(cageTop);
+    [[-0.42, 0.35], [0.42, 0.35], [-0.42, -0.65], [0.42, -0.65]].forEach(([px, pz]) => {
+      const p = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.85, 0.07), darkM);
+      p.position.set(px, 1.53, pz);
+      g.add(p);
+    });
+    [[-0.36, 0.95], [0.36, 0.95]].forEach(([px, pz]) => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(0.09, 2.0, 0.09), darkM);
+      m.position.set(px, 1.0, pz);
+      g.add(m);
+    });
+    const forkP = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.07, 1.0), darkM);
+    forkP.position.set(0, 0.28, 1.55);
+    g.add(forkP);
+    const crate = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.75, 0.9),
+      new THREE.MeshStandardMaterial({ color: '#6b3fa0', roughness: 0.8 }));
+    crate.position.set(0, 0.7, 1.55);
+    g.add(crate);
+    const wg = new THREE.CylinderGeometry(0.24, 0.24, 0.2, 10);
+    [[-0.62, 0.55], [0.62, 0.55], [-0.62, -0.55], [0.62, -0.55]].forEach(([wx, wz]) => {
+      const w = new THREE.Mesh(wg, darkM);
+      w.rotation.z = Math.PI / 2;
+      w.position.set(wx, 0.24, wz);
+      g.add(w);
+    });
+    const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.09, 8, 6), beaconMat);
+    beacon.position.set(0, 2.05, -0.15);
+    g.add(beacon);
+    const driver = new THREE.Mesh(personBodyGeo, new THREE.MeshStandardMaterial({ color: '#2f4858', roughness: 0.9 }));
+    driver.scale.setScalar(0.62);
+    driver.position.set(0, 1.1, -0.3);
+    const dh = new THREE.Mesh(personHeadGeo, new THREE.MeshStandardMaterial({ color: '#c58c60', roughness: 0.8 }));
+    dh.position.set(0, 1.62, -0.3);
+    g.add(driver, dh);
+    return g;
+  }
+  const lifts = [
+    { g: makeForklift(), off: 0, speed: 4.4 },
+    { g: makeForklift(), off: PERIM * 0.52, speed: 3.7 },
+  ];
+  lifts.forEach((L) => expoKit.add(L.g));
+  expoKit.userData.lifts = lifts;
+  expoKit.userData.liftPose = (d, obj) => {
+    d = ((d % PERIM) + PERIM) % PERIM;
+    if (d < LX) { obj.position.set(XMIN + d, FLOOR, -ZL); obj.rotation.y = Math.PI / 2; }
+    else if (d < LX + LZP) { obj.position.set(XMAX, FLOOR, -ZL + (d - LX)); obj.rotation.y = 0; }
+    else if (d < LX * 2 + LZP) { obj.position.set(XMAX - (d - LX - LZP), FLOOR, ZL); obj.rotation.y = -Math.PI / 2; }
+    else { obj.position.set(XMIN, FLOOR, ZL - (d - LX * 2 - LZP)); obj.rotation.y = Math.PI; }
+  };
+
+  // visitors: walkers on the aisle lattice, exhibitors + browsers at booths
+  const expoPal = ['#2b3a55', '#3d3d4d', '#6d5b44', '#814d5c', '#274b4d', '#4d4d68', '#8a94a6', '#33415c', '#5c5470', '#7a6a55'];
+  const ax = [];
+  for (let x = -48; x <= 32; x += 8) ax.push(x);
+  const az = [-21.7, -13.1, -4.5, 4.1, 12.7, 21.3];
+  expoKit.userData.walkers = makeWalkers(expoKit, aisleGraph(ax, az), 240, expoPal);
+
+  const browserSpots = [];
+  spots.forEach((sp) => {
+    browserSpots.push({ x: sp.x + (rng() - 0.5) * 1.4, z: sp.z + sp.f * 1.7 }); // staff
+    if (rng() < 0.65) {
+      const n = rng() < 0.4 ? 2 : 1;
+      for (let k = 0; k < n; k++) {
+        browserSpots.push({ x: sp.x + (rng() - 0.5) * 2.1, z: sp.z + sp.f * (2.9 + rng() * 0.5) });
+      }
+    }
+  });
+  for (let i = 0; i < 13; i++) {
+    const a = -1.1 + (i / 12) * 2.2; // arc of onlookers facing the turntable
+    browserSpots.push({ x: -4 + Math.cos(a) * 4.3, z: Math.sin(a) * 4.3 });
+  }
+  makeStanders(expoKit, browserSpots, expoPal);
 }
 hideGroup(expoKit);
 
-// ---------- FESTIVAL ----------
-const festivalKit = new THREE.Group();
-world.add(festivalKit);
+// ---------- FARMERS MARKET ----------
+const marketKit = new THREE.Group();
+world.add(marketKit);
 {
-  const stallSpots = [];
-  for (let x = -34; x <= 6; x += 9) {
-    for (let z = -17; z <= 17; z += 8.5) stallSpots.push([x, z]);
-  }
-  const counters = new THREE.InstancedMesh(
-    new THREE.BoxGeometry(2.7, 0.9, 2.7),
-    new THREE.MeshStandardMaterial({ color: '#ece5d6', roughness: 0.85 }),
-    stallSpots.length
-  );
-  const roofs = new THREE.InstancedMesh(
-    new THREE.ConeGeometry(2.5, 1.7, 4),
-    new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.65 }),
-    stallSpots.length
-  );
-  roofs.castShadow = true;
-  const pal = ['#e9b23d', '#ff6b5e', '#2ec4b6', '#f3ede2', '#6b3fa0'];
+  const awnPal = ['#d94f3d', '#2e8b57', '#e9b23d', '#3a7ca5'];
+  const producePal = ['#e8842c', '#c92f2f', '#79b53a', '#f2d038', '#7b4fa6', '#d9526f'];
+  const marketPal = ['#c05b4d', '#3a7ca5', '#5b8c5a', '#c9a227', '#7b4fa6', '#4d6a6d', '#b35c7e', '#4a4e69', '#ddd8c9', '#8a5a44'];
   const col = new THREE.Color();
-  stallSpots.forEach(([x, z], i) => {
-    dummy.position.set(x, 0.45, z);
+
+  function awningTex(hex) {
+    const [cv, ctx] = makeCanvas(128, 64);
+    for (let i = 0; i < 8; i++) {
+      ctx.fillStyle = i % 2 ? '#f6f1e6' : hex;
+      ctx.fillRect(i * 16, 0, 16, 64);
+    }
+    const t = new THREE.CanvasTexture(cv);
+    t.colorSpace = THREE.SRGBColorSpace;
+    return t;
+  }
+
+  // six stall rows in facing pairs, each pair sharing a shopping lane;
+  // two stall slots per row stay open as cross aisles
+  const rows = [
+    { z: -20, f: 1 }, { z: -12, f: -1 },
+    { z: -4, f: 1 }, { z: 4, f: -1 },
+    { z: 12, f: 1 }, { z: 20, f: -1 },
+  ];
+  const stalls = [];
+  rows.forEach((r) => {
+    for (let i = 0; i <= 10; i++) {
+      if (i === 3 || i === 8) continue;
+      stalls.push({ x: -36 + 4.5 * i, z: r.z, f: r.f, c: Math.floor(rng() * awnPal.length) });
+    }
+  });
+
+  const tables = new THREE.InstancedMesh(new THREE.BoxGeometry(2.7, 0.8, 1.5),
+    new THREE.MeshStandardMaterial({ color: '#a97b50', roughness: 0.85 }), stalls.length);
+  tables.castShadow = true;
+  const legs = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.05, 0.05, 2.45, 5),
+    new THREE.MeshStandardMaterial({ color: '#4a3826', roughness: 0.9 }), stalls.length * 4);
+  const crates = new THREE.InstancedMesh(new THREE.BoxGeometry(0.55, 0.34, 0.42),
+    new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.85 }), stalls.length * 3);
+  let li = 0, ci = 0;
+  stalls.forEach((s, i) => {
+    dummy.position.set(s.x, FLOOR + 0.4, s.z);
     dummy.rotation.set(0, 0, 0);
     dummy.scale.setScalar(1);
     dummy.updateMatrix();
-    counters.setMatrixAt(i, dummy.matrix);
-    dummy.position.y = 3.1;
-    dummy.rotation.y = Math.PI / 4;
-    dummy.updateMatrix();
-    roofs.setMatrixAt(i, dummy.matrix);
-    roofs.setColorAt(i, col.set(pal[i % pal.length]));
+    tables.setMatrixAt(i, dummy.matrix);
+    [[-1.35, -0.95], [1.35, -0.95], [-1.35, 0.95], [1.35, 0.95]].forEach(([lx, lz]) => {
+      dummy.position.set(s.x + lx, FLOOR + 1.225, s.z + lz);
+      dummy.updateMatrix();
+      legs.setMatrixAt(li++, dummy.matrix);
+    });
+    for (let k = 0; k < 3; k++) {
+      dummy.position.set(s.x - 0.8 + k * 0.8 + (rng() - 0.5) * 0.24, FLOOR + 0.97, s.z + (rng() - 0.5) * 0.5);
+      dummy.rotation.set(0, rng() * Math.PI, 0);
+      dummy.updateMatrix();
+      crates.setMatrixAt(ci, dummy.matrix);
+      crates.setColorAt(ci, col.set(producePal[Math.floor(rng() * producePal.length)]));
+      ci++;
+    }
   });
-  roofs.instanceColor.needsUpdate = true;
-  festivalKit.add(counters, roofs);
+  crates.instanceColor.needsUpdate = true;
+  marketKit.add(tables, legs, crates);
 
-  const truckSpots = [];
-  for (let x = -38; x <= 38; x += 9.6) {
-    truckSpots.push([x, 27.5, 0], [x, -27.5, Math.PI]);
-  }
-  const trucks = new THREE.InstancedMesh(
-    new THREE.BoxGeometry(5.4, 2.5, 2.3),
-    new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.55 }),
-    truckSpots.length
-  );
+  // striped awnings, one instanced mesh per colourway, pitched toward the lane
+  const canopyGeo = new THREE.BoxGeometry(3.1, 0.12, 2.3);
+  const byColor = awnPal.map(() => []);
+  stalls.forEach((s) => byColor[s.c].push(s));
+  byColor.forEach((list, cidx) => {
+    if (!list.length) return;
+    const m = new THREE.InstancedMesh(canopyGeo,
+      new THREE.MeshStandardMaterial({ map: awningTex(awnPal[cidx]), roughness: 0.75 }), list.length);
+    m.castShadow = true;
+    list.forEach((s, i) => {
+      dummy.position.set(s.x, FLOOR + 2.48, s.z);
+      dummy.rotation.set(s.f * 0.16, 0, 0);
+      dummy.scale.setScalar(1);
+      dummy.updateMatrix();
+      m.setMatrixAt(i, dummy.matrix);
+    });
+    marketKit.add(m);
+  });
+
+  // food trucks along one touchline, serving flaps out, queues in front
+  const trucks = new THREE.InstancedMesh(new THREE.BoxGeometry(5.4, 2.5, 2.3),
+    new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.55 }), 7);
   trucks.castShadow = true;
-  const tpal = ['#e9b23d', '#ff6b5e', '#2ec4b6', '#4ea8de', '#f3ede2', '#6b3fa0'];
-  truckSpots.forEach(([x, z, ry], i) => {
-    dummy.position.set(x, 1.25, z);
-    dummy.rotation.set(0, ry, 0);
+  const flaps = new THREE.InstancedMesh(new THREE.BoxGeometry(3.4, 0.08, 1.1),
+    new THREE.MeshStandardMaterial({ map: awningTex('#d94f3d'), roughness: 0.75 }), 7);
+  const tpal = ['#e9b23d', '#ff6b5e', '#2ec4b6', '#4ea8de', '#f3ede2', '#6b3fa0', '#d9526f'];
+  for (let i = 0; i < 7; i++) {
+    dummy.position.set(-30 + i * 10, FLOOR + 1.25, 27.5);
+    dummy.rotation.set(0, 0, 0);
     dummy.scale.setScalar(1);
     dummy.updateMatrix();
     trucks.setMatrixAt(i, dummy.matrix);
-    trucks.setColorAt(i, col.set(tpal[i % tpal.length]));
-  });
+    trucks.setColorAt(i, col.set(tpal[i]));
+    dummy.position.set(-30 + i * 10, FLOOR + 2.2, 26.0);
+    dummy.rotation.set(-0.35, 0, 0);
+    dummy.updateMatrix();
+    flaps.setMatrixAt(i, dummy.matrix);
+  }
   trucks.instanceColor.needsUpdate = true;
-  festivalKit.add(trucks);
+  marketKit.add(trucks, flaps);
 
-  const deck = new THREE.Mesh(new THREE.BoxGeometry(7, 1, 13), new THREE.MeshStandardMaterial({ color: '#191320', roughness: 0.7 }));
-  deck.position.set(41, 0.5, 0);
-  deck.castShadow = true;
-  festivalKit.add(deck);
-  const back = new THREE.Mesh(
-    new THREE.PlaneGeometry(12, 5),
-    new THREE.MeshStandardMaterial({ color: '#e9b23d', emissive: '#e9b23d', emissiveIntensity: 0.15, side: THREE.DoubleSide })
-  );
-  back.rotation.y = -Math.PI / 2;
-  back.position.set(44.3, 3.4, 0);
-  festivalKit.add(back);
-
-  const picnic = new THREE.InstancedMesh(
-    new THREE.BoxGeometry(1.9, 0.5, 1.0),
-    new THREE.MeshStandardMaterial({ color: '#8a6b45', roughness: 0.9 }),
-    16
-  );
-  for (let i = 0; i < 16; i++) {
-    dummy.position.set(14 + rng() * 18, 0.35, -16 + rng() * 32);
+  // picnic lawn east of the stalls, market umbrellas over half the tables
+  const picnicSpots = [];
+  while (picnicSpots.length < 14) {
+    const x = 15.5 + rng() * 13, z = -24 + rng() * 48;
+    if (Math.abs(z) < 3 || Math.abs(Math.abs(z) - 16) < 3) continue; // keep lanes clear
+    picnicSpots.push([x, z]);
+  }
+  const picnic = new THREE.InstancedMesh(new THREE.BoxGeometry(1.9, 0.5, 1.0),
+    new THREE.MeshStandardMaterial({ color: '#8a6b45', roughness: 0.9 }), picnicSpots.length);
+  picnic.castShadow = true;
+  const umbPoles = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.05, 0.05, 2.6, 6),
+    new THREE.MeshStandardMaterial({ color: '#4a3826', roughness: 0.8 }), 8);
+  const umbTops = new THREE.InstancedMesh(new THREE.ConeGeometry(1.7, 0.6, 8),
+    new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.7, side: THREE.DoubleSide }), 8);
+  umbTops.castShadow = true;
+  picnicSpots.forEach(([x, z], i) => {
+    dummy.position.set(x, FLOOR + 0.25, z);
     dummy.rotation.set(0, rng() * Math.PI, 0);
     dummy.scale.setScalar(1);
     dummy.updateMatrix();
     picnic.setMatrixAt(i, dummy.matrix);
-  }
-  festivalKit.add(picnic);
+    if (i < 8) {
+      dummy.rotation.set(0, 0, 0);
+      dummy.position.set(x, FLOOR + 1.3, z);
+      dummy.updateMatrix();
+      umbPoles.setMatrixAt(i, dummy.matrix);
+      dummy.position.set(x, FLOOR + 2.75, z);
+      dummy.updateMatrix();
+      umbTops.setMatrixAt(i, dummy.matrix);
+      umbTops.setColorAt(i, col.set(awnPal[i % awnPal.length]));
+    }
+  });
+  umbTops.instanceColor.needsUpdate = true;
+  marketKit.add(picnic, umbPoles, umbTops);
 
+  // entrance arch at the east end
+  function marketBannerTex() {
+    const [cv, ctx] = makeCanvas(1024, 168);
+    ctx.fillStyle = '#2e6b46';
+    ctx.fillRect(0, 0, 1024, 168);
+    ctx.strokeStyle = '#f6f1e6';
+    ctx.lineWidth = 8;
+    ctx.strokeRect(12, 12, 1000, 144);
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#f6f1e6';
+    ctx.font = '900 62px Archivo, Arial, sans-serif';
+    ctx.fillText('PARRAMORE FARMERS MARKET', 512, 84);
+    ctx.fillStyle = '#e9b23d';
+    ctx.font = '600 26px "IBM Plex Mono", monospace';
+    ctx.fillText('EVERY WEEKEND · LOCAL GROWERS & MAKERS', 512, 130);
+    const t = new THREE.CanvasTexture(cv);
+    t.colorSpace = THREE.SRGBColorSpace;
+    return t;
+  }
+  const archMat = new THREE.MeshStandardMaterial({ color: '#2e6b46', roughness: 0.7 });
+  [-6.8, 6.8].forEach((z) => {
+    const p = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 5.4, 10), archMat);
+    p.position.set(41, FLOOR + 2.7, z);
+    p.castShadow = true;
+    marketKit.add(p);
+  });
+  const mbTex = marketBannerTex();
+  const archBanner = new THREE.Mesh(
+    new THREE.PlaneGeometry(13.6, 2.23),
+    new THREE.MeshStandardMaterial({ map: mbTex, emissive: '#ffffff', emissiveMap: mbTex, emissiveIntensity: 0.2, side: THREE.DoubleSide, roughness: 0.8 })
+  );
+  archBanner.rotation.y = -Math.PI / 2;
+  archBanner.position.set(41, FLOOR + 4.9, 0);
+  marketKit.add(archBanner);
+
+  // hay bales + balloon cart by the entrance
+  const hay = new THREE.InstancedMesh(new THREE.BoxGeometry(1.15, 0.55, 0.7),
+    new THREE.MeshStandardMaterial({ color: '#d8b45a', roughness: 1 }), 7);
+  [[38.2, -10.2, 0, 0.3], [38.9, -9.1, 0, -0.2], [38.5, -9.6, 0.55, 0.1],
+   [38.4, 9.8, 0, -0.25], [37.8, 11, 0, 0.4], [38.1, 10.4, 0.55, 0], [39.1, 10.9, 0, 1.2]]
+    .forEach(([x, z, y, ry], i) => {
+      dummy.position.set(x, FLOOR + 0.275 + y, z);
+      dummy.rotation.set(0, ry, 0);
+      dummy.scale.setScalar(1);
+      dummy.updateMatrix();
+      hay.setMatrixAt(i, dummy.matrix);
+    });
+  marketKit.add(hay);
+
+  const cartG = new THREE.Group();
+  cartG.position.set(33, FLOOR, -10);
+  const cart = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.85, 0.7),
+    new THREE.MeshStandardMaterial({ color: '#f3ede2', roughness: 0.6 }));
+  cart.position.y = 0.55;
+  cartG.add(cart);
+  const balloonPal = ['#d94f3d', '#e9b23d', '#3a7ca5', '#7b4fa6', '#d9526f', '#5b8c5a'];
+  const balloons = [];
+  const strMat = new THREE.MeshStandardMaterial({ color: '#8c8677', roughness: 0.9 });
+  balloonPal.forEach((hex, i) => {
+    const b = new THREE.Group();
+    b.position.set((rng() - 0.5) * 0.7, 1.0, (rng() - 0.5) * 0.5);
+    const L = 1.5 + rng() * 0.9;
+    const s = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, L, 3), strMat);
+    s.position.y = L / 2;
+    const bl = new THREE.Mesh(new THREE.SphereGeometry(0.3, 10, 8),
+      new THREE.MeshStandardMaterial({ color: hex, roughness: 0.3 }));
+    bl.position.y = L + 0.26;
+    bl.scale.y = 1.15;
+    b.add(s, bl);
+    b.userData.phase = i * 1.1;
+    balloons.push(b);
+    cartG.add(b);
+  });
+  marketKit.add(cartG);
+  marketKit.userData.balloons = balloons;
+
+  // perimeter poles carry twinkling string lights + pennant bunting
   const polePts = [];
   const poleGeo = new THREE.CylinderGeometry(0.09, 0.09, 6.2, 6);
   const poleMat = new THREE.MeshStandardMaterial({ color: '#241a3a' });
   const R = 12;
   for (let i = 0; i < R; i++) {
-    const a = (i / R) * Math.PI * 2;
+    const a = ((i + 0.5) / R) * Math.PI * 2; // half-step keeps poles off the entrance axis
     const px = Math.cos(a) * 40, pz = Math.sin(a) * 25;
     const p = new THREE.Mesh(poleGeo, poleMat);
     p.position.set(px, 3.1, pz);
-    festivalKit.add(p);
+    marketKit.add(p);
     polePts.push(new THREE.Vector3(px, 6.1, pz));
   }
   const lightPos = [], lightPhase = [];
@@ -2381,9 +2825,71 @@ world.add(festivalKit);
   g.setAttribute('aPhase', new THREE.Float32BufferAttribute(lightPhase, 1));
   const stringLights = new THREE.Points(g, twinkleMaterial('#ffd9a0', 1.15, 1));
   stringLights.frustumCulled = false;
-  festivalKit.add(stringLights);
+  marketKit.add(stringLights);
+
+  const flagGeo = new THREE.BufferGeometry();
+  flagGeo.setAttribute('position', new THREE.Float32BufferAttribute(
+    [-0.26, 0, 0, 0.26, 0, 0, 0, -0.6, 0], 3));
+  flagGeo.setIndex([0, 1, 2]);
+  flagGeo.computeVertexNormals();
+  const flags = new THREE.InstancedMesh(flagGeo,
+    new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }), R * 9);
+  const linePts = [];
+  let fi = 0;
+  for (let i = 0; i < R; i++) {
+    const a = polePts[i], b = polePts[(i + 1) % R];
+    const ry = Math.atan2(-(b.z - a.z), b.x - a.x);
+    let prev = null;
+    for (let s = 0; s <= 10; s++) {
+      const tt = s / 10;
+      const sag = Math.sin(tt * Math.PI) * 1.9;
+      const pt = [lerp(a.x, b.x, tt), lerp(a.y, b.y, tt) - 0.65 - sag, lerp(a.z, b.z, tt)];
+      if (prev) linePts.push(...prev, ...pt);
+      prev = pt;
+      if (s > 0 && s < 10) {
+        dummy.position.set(pt[0], pt[1], pt[2]);
+        dummy.rotation.set(0, ry, 0);
+        dummy.scale.setScalar(1);
+        dummy.updateMatrix();
+        flags.setMatrixAt(fi, dummy.matrix);
+        flags.setColorAt(fi, col.set(awnPal[fi % awnPal.length]));
+        fi++;
+      }
+    }
+  }
+  flags.instanceColor.needsUpdate = true;
+  marketKit.add(flags);
+  const lineGeo = new THREE.BufferGeometry();
+  lineGeo.setAttribute('position', new THREE.Float32BufferAttribute(linePts, 3));
+  marketKit.add(new THREE.LineSegments(lineGeo,
+    new THREE.LineBasicMaterial({ color: '#4a3826', transparent: true, opacity: 0.5 })));
+
+  // vendors behind every stall, shoppers browsing, queues at the trucks
+  const standerSpots = [];
+  stalls.forEach((s) => {
+    standerSpots.push({ x: s.x + (rng() - 0.5) * 1.4, z: s.z - s.f * 1.45 });
+    if (rng() < 0.6) standerSpots.push({ x: s.x + (rng() - 0.5) * 1.8, z: s.z + s.f * (1.6 + rng() * 0.7) });
+    if (rng() < 0.25) standerSpots.push({ x: s.x + (rng() - 0.5) * 1.8, z: s.z + s.f * (2.3 + rng() * 0.5) });
+  });
+  for (let i = 0; i < 7; i++) {
+    const nq = 2 + Math.floor(rng() * 3);
+    for (let k = 0; k < nq; k++) {
+      standerSpots.push({ x: -30 + i * 10 + (rng() - 0.5) * 2.4, z: 25.6 - rng() * 1.4 });
+    }
+  }
+  picnicSpots.slice(0, 10).forEach(([x, z]) => {
+    standerSpots.push({ x: x + 1.1 + (rng() - 0.5), z: z + (rng() - 0.5) * 1.6 });
+  });
+  makeStanders(marketKit, standerSpots, marketPal);
+
+  // strolling shoppers on the three lanes + cross aisles + east plaza
+  const mx = [];
+  for (let x = -40.5; x <= 13.5; x += 4.5) mx.push(x);
+  mx.push(19, 25, 31);
+  const crossX = [-40.5, -22.5, 0, 13.5, 31];
+  marketKit.userData.walkers = makeWalkers(marketKit, aisleGraph(mx, [-16, 0, 16], crossX), 210, marketPal, 0.66, 0.48);
 }
-hideGroup(festivalKit);
+hideGroup(marketKit);
 
 // ============================================================
 // Modes: data + state machine
@@ -2419,19 +2925,19 @@ const MODES = {
       ['LOAD-IN', '8H · DRIVE-ON'],
     ],
   },
-  festival: {
-    num: '04', title: 'Festival', turf: 'protected',
-    blurb: 'Community market weekends for Parramore — food trucks on HD lanes, stalls and string lights on standard panels. Family-priced, high-frequency.',
+  market: {
+    num: '04', title: 'Farmers Market', turf: 'protected',
+    blurb: 'Weekend farmers market for Parramore — produce stalls under striped awnings, food trucks on HD lanes, picnic lawn and string lights. Family-priced, high-frequency.',
     stats: [
-      ['DAILY ATTENDANCE', '~15,000'],
-      ['FORMAT', '2–3 DAY RUNS'],
-      ['EST. GROSS / DAY', '$250–600K', true],
+      ['DAILY VISITORS', '~12,000'],
+      ['VENDOR STALLS', '54 + 7 TRUCKS'],
+      ['EST. GROSS / DAY', '$150–400K', true],
       ['TURF IMPACT', 'ZERO'],
     ],
   },
 };
 
-const kits = { concert: concertKit, expo: expoKit, festival: festivalKit };
+const kits = { concert: concertKit, expo: expoKit, market: marketKit };
 let mode = 'match';
 let gen = 0;
 
@@ -2446,13 +2952,16 @@ async function setMode(next) {
   nightTarget = next === 'concert' ? 1 : 0;
 
   Object.entries(kits).forEach(([k, g]) => { if (k !== next) hideGroup(g); });
+  dirtyShadows();
 
   if (next === 'match') {
     await setCover(0);
     if (my !== gen) return;
     matchKit.visible = true;
+    dirtyShadows();
   } else {
     matchKit.visible = false;
+    dirtyShadows();
     await setCover(1);
     if (my !== gen) return;
     popGroup(kits[next]);
@@ -2466,9 +2975,12 @@ document.querySelectorAll('.mode-btn').forEach((b) =>
 document.getElementById('deployBtn').addEventListener('click', () => {
   if (mode !== 'match') { setMode('match'); return; }
   if (cover.target === 1) {
-    setCover(0).then(() => { if (mode === 'match') matchKit.visible = true; });
+    setCover(0).then(() => {
+      if (mode === 'match') { matchKit.visible = true; dirtyShadows(); }
+    });
   } else {
     matchKit.visible = false;
+    dirtyShadows();
     setCover(1);
   }
 });
@@ -2509,17 +3021,36 @@ document.querySelectorAll('.cam-chip').forEach((b) =>
 // ============================================================
 // Resize + loop
 // ============================================================
-window.addEventListener('resize', () => {
-  camera.aspect = window.innerWidth / window.innerHeight;
+const BASE_FOV = 46;
+function applyViewport() {
+  const w = window.innerWidth, h = window.innerHeight;
+  camera.aspect = w / h;
+  // portrait: widen the vertical fov so the bowl still fits across the frame
+  camera.fov = camera.aspect >= 1
+    ? BASE_FOV
+    : Math.min(68, THREE.MathUtils.radToDeg(
+        2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(BASE_FOV / 2)) / camera.aspect)
+      ));
   camera.updateProjectionMatrix();
-  renderer.setSize(window.innerWidth, window.innerHeight);
-});
+  renderer.setSize(w, h);
+}
+applyViewport();
+window.addEventListener('resize', applyViewport);
+window.addEventListener('orientationchange', () => setTimeout(applyViewport, 60));
+if (window.visualViewport) window.visualViewport.addEventListener('resize', applyViewport);
+
+// iOS Safari: pinch must zoom the venue, never the page
+['gesturestart', 'gesturechange'].forEach((ev) =>
+  document.addEventListener(ev, (e) => e.preventDefault())
+);
 
 const clock = new THREE.Clock();
 let frames = 0;
+let perfAcc = 0, perfN = 0;
 
 renderer.setAnimationLoop(() => {
-  const dt = Math.min(clock.getDelta(), 0.05);
+  const rawDt = clock.getDelta();
+  const dt = Math.min(rawDt, 0.05);
   const t = clock.elapsedTime;
 
   // ---- cover animation ----
@@ -2537,8 +3068,10 @@ renderer.setAnimationLoop(() => {
   }
 
   // ---- kit pop-in ----
+  let popping = false;
   Object.values(kits).forEach((g) => {
     if (g.visible && g.userData.pop) {
+      popping = true;
       g.userData.pop.t += dt / 0.6;
       const k = clamp01(g.userData.pop.t);
       g.scale.y = Math.max(0.001, backOut(k));
@@ -2577,6 +3110,13 @@ renderer.setAnimationLoop(() => {
     c.position.x += c.userData.speed * dt;
     if (c.position.x > 720) c.position.x = -720;
   });
+
+  // ---- shadow scheduler: casters are static, so the map only re-renders
+  // while the sun is moving, a kit is popping in, or a change was flagged ----
+  if (shadowFrames > 0 || popping || Math.abs(nightMix - targetMix) > 0.002) {
+    renderer.shadowMap.needsUpdate = true;
+    if (shadowFrames > 0) shadowFrames--;
+  }
 
   // ---- city life: traffic, fountain, cranes ----
   if (trafficSys.body) {
@@ -2627,7 +3167,28 @@ renderer.setAnimationLoop(() => {
     }
   }
 
-  festivalKit.children.forEach((ch) => {
+  // ---- expo life: visitors, forklift loops, show-car turntable, banner sway ----
+  if (expoKit.visible) {
+    expoKit.userData.walkers.update(t, dt);
+    expoKit.userData.turn.rotation.y = t * 0.42;
+    expoKit.userData.banners.forEach((b, i) => {
+      b.rotation.z = Math.sin(t * 0.6 + i * 1.7) * 0.05;
+      b.rotation.x = Math.cos(t * 0.45 + i * 1.1) * 0.03;
+    });
+    expoKit.userData.lifts.forEach((L) => {
+      expoKit.userData.liftPose(L.off + t * L.speed, L.g);
+    });
+  }
+
+  // ---- market life: shoppers stroll, balloons sway, lights twinkle ----
+  if (marketKit.visible) {
+    marketKit.userData.walkers.update(t, dt);
+    marketKit.userData.balloons.forEach((b) => {
+      b.rotation.z = Math.sin(t * 0.8 + b.userData.phase) * 0.11;
+      b.rotation.x = Math.cos(t * 0.62 + b.userData.phase) * 0.09;
+    });
+  }
+  marketKit.children.forEach((ch) => {
     if (ch.isPoints) ch.material.uniforms.uTime.value = t;
   });
 
@@ -2644,6 +3205,21 @@ renderer.setAnimationLoop(() => {
   renderer.render(scene, camera);
 
   if (++frames === 2) document.getElementById('loader').classList.add('done');
+
+  // ---- adaptive render scale: sustained < ~38 fps steps the pixel ratio
+  // down (never back up, to avoid oscillating) ----
+  if (t < 4 || rawDt > 0.25) {
+    perfAcc = 0; perfN = 0;   // ignore warm-up, tab switches, hiccups
+  } else {
+    perfAcc += rawDt; perfN++;
+    if (perfN >= 90) {
+      if (perfAcc / perfN > 0.026 && pixelRatio > 1.01) {
+        pixelRatio = Math.max(1, pixelRatio - 0.25);
+        renderer.setPixelRatio(pixelRatio);
+      }
+      perfAcc = 0; perfN = 0;
+    }
+  }
 });
 
 // debug/test hook: jump animations to their end state (used by automated checks)
@@ -2655,7 +3231,7 @@ window.__demo = {
     controls.target.set(tx, ty, tz);
     controls.update();
   },
-  night(v) { nightOverride = v; nightMix = v; },
+  night(v) { nightOverride = v; nightMix = v; dirtyShadows(); },
   get mix() { return nightMix; },
   warp() {
     cover.p = cover.target;
@@ -2666,5 +3242,6 @@ window.__demo = {
     Object.values(kits).forEach((g) => {
       if (g.visible) { delete g.userData.pop; g.scale.y = 1; }
     });
+    dirtyShadows();
   },
 };

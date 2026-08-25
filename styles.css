@@ -27,10 +27,18 @@
 html, body {
   height: 100%;
   overflow: hidden;
+  overscroll-behavior: none;
   background: var(--ink);
   color: var(--text);
   font-family: var(--disp);
   -webkit-font-smoothing: antialiased;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+button {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
 }
 
 #scene {
@@ -41,6 +49,7 @@ html, body {
   display: block;
   outline: none;
   cursor: grab;
+  touch-action: none;
 }
 #scene:active { cursor: grabbing; }
 
@@ -214,7 +223,10 @@ body::after {
   cursor: pointer;
   transition: border-color 0.25s, background 0.25s, transform 0.25s;
 }
-.mode-btn:hover { transform: translateX(4px); border-color: var(--hairline); }
+@media (hover: hover) {
+  .mode-btn:hover { transform: translateX(4px); border-color: var(--hairline); }
+}
+.mode-btn:active { transform: scale(0.985); border-color: var(--hairline); }
 .mode-btn.is-active {
   border-left-color: var(--gold);
   background: linear-gradient(90deg, rgba(233, 178, 61, 0.12), var(--panel) 60%);
@@ -252,7 +264,10 @@ body::after {
   overflow: hidden;
   transition: background 0.3s;
 }
-.deploy:hover { background: rgba(233, 178, 61, 0.14); }
+@media (hover: hover) {
+  .deploy:hover { background: rgba(233, 178, 61, 0.14); }
+}
+.deploy:active { background: rgba(233, 178, 61, 0.18); }
 .deploy-fill {
   position: absolute;
   inset: 0;
@@ -442,7 +457,10 @@ body::after {
   cursor: pointer;
   transition: color 0.2s, border-color 0.2s;
 }
-.cam-chip:hover { color: var(--text); }
+@media (hover: hover) {
+  .cam-chip:hover { color: var(--text); }
+}
+.cam-chip:active { color: var(--text); }
 .cam-chip.is-active {
   color: var(--gold-hot);
   border-color: var(--hairline);
@@ -484,7 +502,10 @@ body::after {
   cursor: pointer;
   transition: border-color 0.2s, transform 0.2s;
 }
-.sun:hover { border-color: var(--gold); transform: rotate(15deg); }
+@media (hover: hover) {
+  .sun:hover { border-color: var(--gold); transform: rotate(15deg); }
+}
+.sun:active { border-color: var(--gold); }
 
 .credit {
   position: fixed;
@@ -537,4 +558,83 @@ body::after {
   }
   .cams { overflow-x: auto; }
   .credit { display: none; }
+}
+
+/* ---------------- touch devices ----------------
+   film grain + backdrop blur are the two most expensive things the
+   browser composites over the WebGL canvas — drop both, and make the
+   panels a touch more opaque to compensate for the missing blur */
+@media (pointer: coarse) {
+  :root { --panel: rgba(19, 12, 33, 0.92); }
+  body::after { display: none; }
+  .hud-eyebrow, .mode-btn, .cams, .util, .sun, .info { backdrop-filter: none; }
+  .deploy { background: rgba(19, 12, 33, 0.85); }
+  .modes-label { text-shadow: 0 1px 6px rgba(5, 2, 12, 0.8); }
+}
+
+/* ---------------- phones (portrait) + small landscape ---------------- */
+@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
+  .hud {
+    top: calc(10px + env(safe-area-inset-top));
+    left: calc(14px + env(safe-area-inset-left));
+  }
+  .hud-eyebrow { font-size: 8px; letter-spacing: 0.18em; padding: 4px 8px; margin-bottom: 8px; }
+  .hud h1 { font-size: 26px; }
+  .hud-sub { margin-top: 6px; font-size: 9px; letter-spacing: 0.16em; }
+
+  .modes {
+    left: calc(12px + env(safe-area-inset-left));
+    right: calc(12px + env(safe-area-inset-right));
+    bottom: calc(66px + env(safe-area-inset-bottom));
+    width: auto;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+  .modes-label { grid-column: 1 / -1; margin-bottom: 0; }
+  .mode-btn { grid-template-columns: 20px 1fr; padding: 10px 10px 9px; }
+  .mb-num { font-size: 10px; }
+  .mb-name { font-size: 13px; }
+  .deploy { grid-column: 1 / -1; margin-top: 2px; padding: 11px 12px; }
+  #deployLabel { font-size: 12px; }
+
+  .dock {
+    left: calc(12px + env(safe-area-inset-left));
+    right: calc(12px + env(safe-area-inset-right));
+    bottom: calc(8px + env(safe-area-inset-bottom));
+    gap: 8px;
+    flex-wrap: nowrap;
+  }
+  .dock-label { display: none; }
+  .cams {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding: 6px 8px;
+  }
+  .cams::-webkit-scrollbar { display: none; }
+  .cam-chip { flex: 0 0 auto; padding: 9px 11px; }
+  .sun { width: 42px; height: 42px; flex: 0 0 auto; }
+  .credit { display: none; }
+}
+
+/* ---------------- phones (landscape): controls split left / right ---------------- */
+@media (pointer: coarse) and (max-height: 500px) {
+  .hud h1 { font-size: 22px; }
+  .hud-sub { display: none; }
+  .modes {
+    right: auto;
+    width: min(320px, 46vw);
+    bottom: calc(10px + env(safe-area-inset-bottom));
+  }
+  .mode-btn { padding: 7px 9px 6px; }
+  .deploy { padding: 8px 10px; }
+  .dock {
+    left: auto;
+    right: calc(12px + env(safe-area-inset-right));
+    bottom: calc(10px + env(safe-area-inset-bottom));
+    max-width: 50vw;
+  }
 }
