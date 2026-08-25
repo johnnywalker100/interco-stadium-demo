@@ -355,7 +355,7 @@ const rowSpots = []; // {x,z,len,rot,y} per placed row segment — phone-light s
   const place = (s, y, h, d, rowIdx, deep) => {
     dummy.position.set(s.cx + Math.sin(s.rot) * d / 2, y + h / 2, s.cz + Math.cos(s.rot) * d / 2);
     dummy.rotation.set(0, s.rot, 0);
-    dummy.scale.set(s.len + 0.25, h, d);
+    dummy.scale.set(s.len + 0.12, h, d);
     dummy.updateMatrix();
     bowl.setMatrixAt(idx, dummy.matrix);
     col.copy(PURPLE_A).lerp(PURPLE_B, ((rowIdx * 7) % 10) / 10);
@@ -485,10 +485,10 @@ const UPPER_TOP_Y = BASE_Y + LOWER * ROW_H + 2.2 + UPPER * UP_H; // ≈ 21.2
   const conMatA = new THREE.MeshStandardMaterial({ color: '#d8d2c6', roughness: 0.85 });
   const conMatB = new THREE.MeshStandardMaterial({ color: '#c9c3b6', roughness: 0.85 });
   [
-    [0, 84, 96, 12, 15, conMatA],     // main concourse block (long side)
-    [0, -82, 82, 8.5, 12, conMatB],
-    [82, 52, 24, 6.5, 16, conMatB],
-    [-84, -50, 20, 6.5, 13, conMatA],
+    [0, 89, 96, 12, 15, conMatA],     // main concourse block (long side)
+    [0, -88, 82, 8.5, 12, conMatB],
+    [97, 66, 24, 6.5, 16, conMatB],   // corner pavilions sit fully outside the bowl ring
+    [-99, -64, 20, 6.5, 13, conMatA],
   ].forEach(([x, z, w, h, d, m]) => {
     const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
     b.position.set(x, h / 2, z);
@@ -575,62 +575,92 @@ const cityLights = [];
     lots.push([x, z, 6 + Math.pow(rng(), 2) * 32, 11 + rng() * 20, 11 + rng() * 20]);
   }
 
-  const cityMesh = new THREE.InstancedMesh(
-    new THREE.BoxGeometry(1, 1, 1),
-    new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.92 }),
-    lots.length
-  );
-  const shade = new THREE.Color();
-  lots.forEach(([x, z, h, w, d], i) => {
-    dummy.position.set(x, h / 2 - 0.1, z);
-    dummy.rotation.set(0, 0, 0);
-    dummy.scale.set(w, h, d);
-    dummy.updateMatrix();
-    cityMesh.setMatrixAt(i, dummy.matrix);
-    shade.set('#181327').lerp(new THREE.Color('#242038'), rng());
-    cityMesh.setColorAt(i, shade);
+  // ---- buildings with glowing window facades ----
+  // each side face carries a window-grid texture used as BOTH map and
+  // emissiveMap, so facades genuinely light up at night like the reference
+  function makeWindowTex(variant) {
+    const [cv, c2] = makeCanvas(160, 240);
+    c2.fillStyle = variant ? '#12101f' : '#0b0916';
+    c2.fillRect(0, 0, 160, 240);
+    const cols2 = 5, rows2 = 8, cw = 160 / cols2, chh = 240 / rows2;
+    for (let r = 0; r < rows2; r++) {
+      for (let c = 0; c < cols2; c++) {
+        const roll = rng();
+        if (roll < 0.48) { c2.globalAlpha = 1; c2.fillStyle = variant ? '#1a1630' : '#141126'; }
+        else if (roll < 0.86) { c2.globalAlpha = 0.7 + rng() * 0.3; c2.fillStyle = '#ffd9a0'; }
+        else { c2.globalAlpha = 0.7 + rng() * 0.3; c2.fillStyle = '#cfe4ff'; }
+        c2.fillRect(c * cw + 3, r * chh + 4, cw - 6, chh - 8);
+      }
+    }
+    c2.globalAlpha = 1;
+    const t = new THREE.CanvasTexture(cv);
+    t.colorSpace = THREE.SRGBColorSpace;
+    return t;
+  }
+  const cityFacadeMats = [];
+  const roofDark = new THREE.MeshStandardMaterial({ color: '#100d1c', roughness: 0.95 });
+  const cityMeshes = [0, 1].map((variant) => {
+    const side = new THREE.MeshStandardMaterial({
+      map: makeWindowTex(variant),
+      emissive: '#ffffff', emissiveMap: makeWindowTex(variant),
+      emissiveIntensity: 0.06, roughness: 0.9,
+    });
+    cityFacadeMats.push(side);
+    const subset = lots.filter((_, i) => i % 2 === variant);
+    const mesh = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(1, 1, 1),
+      [side, side, roofDark, roofDark, side, side],
+      subset.length
+    );
+    subset.forEach(([x, z, h, w, d], i) => {
+      dummy.position.set(x, h / 2 - 0.1, z);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(w, h, d);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
+    });
+    world.add(mesh);
+    return mesh;
   });
-  cityMesh.instanceColor.needsUpdate = true;
-  world.add(cityMesh);
+  world.userData.cityFacadeMats = cityFacadeMats;
 
-  // ---- lit windows (dense) ----
-  const warm = [], cool = [], beacon = [];
-  const warmPh = [], coolPh = [], beaconPh = [];
+  // ---- tower beacons + saturated accent crowns ----
+  const beacon = [], beaconPh = [];
   const crowns = [[], [], [], []], crownPh = [[], [], [], []];
   const CROWN_COLORS = ['#c86bff', '#ff5fd0', '#57cfff', '#ffd06b'];
-  let windowCount = 0;
   lots.forEach(([x, z, h, w, d], bi) => {
-    const faces = [
-      [1, 0, w / 2, d], [-1, 0, w / 2, d],
-      [0, 1, d / 2, w], [0, -1, d / 2, w],
-    ];
-    faces.forEach(([nx, nz, off, span]) => {
-      for (let u = -span / 2 + 1.4; u < span / 2 - 1; u += 3.6) {
-        for (let y = 2.2; y < h - 1.4; y += 3.4) {
-          if (rng() > 0.46 || windowCount > 17000) continue;
-          windowCount++;
-          const px = x + nx * (off + 0.12) + (nz ? u : 0);
-          const pz = z + nz * (off + 0.12) + (nx ? u : 0);
-          const bucket = rng() < 0.72 ? warm : cool;
-          bucket.push(px, y, pz);
-          (bucket === warm ? warmPh : coolPh).push(rng() * Math.PI * 2);
-        }
-      }
-    });
     if (h > 66) { beacon.push(x, h + 1.6, z); beaconPh.push(rng() * Math.PI * 2); }
     if (h > 74) {
-      // saturated accent crown, like the lit tower tops downtown
       const ci = bi % 4;
       for (let k = 0; k < 26; k++) {
         const side = Math.floor(rng() * 4);
         const u = (rng() - 0.5) * (side < 2 ? d : w) * 0.92;
         const px = side === 0 ? x + w / 2 + 0.15 : side === 1 ? x - w / 2 - 0.15 : x + u;
         const pz = side === 2 ? z + d / 2 + 0.15 : side === 3 ? z - d / 2 - 0.15 : z + u;
-        crowns[ci].push(side < 2 ? px : px, h - 1.6 - rng() * 3.2, side < 2 ? z + u : pz);
+        crowns[ci].push(px, h - 1.6 - rng() * 3.2, side < 2 ? z + u : pz);
         crownPh[ci].push(rng() * Math.PI * 2);
       }
     }
   });
+
+  // ---- road grid (visible by day, traced by lamps at night) ----
+  {
+    const roadMat = new THREE.MeshStandardMaterial({ color: '#2b2540', roughness: 0.98 });
+    const geoX = new THREE.PlaneGeometry(1160, 7);
+    const geoZ = new THREE.PlaneGeometry(7, 1160);
+    [116, 208, 300, 396, 492, -116, -208, -300, -396, -492].forEach((dd) => {
+      const r = new THREE.Mesh(geoX, roadMat);
+      r.rotation.x = -Math.PI / 2;
+      r.position.set(0, 0.004, dd);
+      world.add(r);
+    });
+    [142, 236, 330, 424, 518, -142, -236, -330, -424, -518].forEach((dd) => {
+      const r = new THREE.Mesh(geoZ, roadMat);
+      r.rotation.x = -Math.PI / 2;
+      r.position.set(dd, 0.007, 0);
+      world.add(r);
+    });
+  }
 
   // ---- street-light grid ----
   const sl = [], slPh = [];
@@ -648,8 +678,6 @@ const cityLights = [];
     }
   });
 
-  cityLights.push(makePoints(warm, warmPh, '#ffd9a0', 2.7, 0.12));
-  cityLights.push(makePoints(cool, coolPh, '#cfe0ff', 2.5, 0.12));
   cityLights.push(makePoints(sl, slPh, '#ffc37a', 2.3, 0.1));
   crowns.forEach((c, i) => { if (c.length) cityLights.push(makePoints(c, crownPh[i], CROWN_COLORS[i], 3.2, 0.15)); });
   const bpts = makePoints(beacon, beaconPh, '#ff5a4e', 3.4, 0.35);
@@ -871,7 +899,7 @@ world.add(concertKit);
     beams.add(holder);
   }
 
-  const N = 2600;
+  const N = 5400;
   const bodies = new THREE.InstancedMesh(
     new THREE.CylinderGeometry(0.16, 0.26, 1.55, 6),
     new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.9 }), N);
@@ -903,6 +931,29 @@ world.add(concertKit);
   bodies.instanceColor.needsUpdate = true;
   heads.instanceColor.needsUpdate = true;
   concertKit.add(bodies, heads);
+
+  // seated crowd filling the bowl — the packed-stadium look from the night photo
+  const SEATED = 8200;
+  const seated = new THREE.InstancedMesh(
+    new THREE.CylinderGeometry(0.15, 0.19, 0.85, 5),
+    new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.9 }),
+    SEATED
+  );
+  const seatPal = [...bodyPal, '#5f2f9e', '#4b2382', '#3d2f52'];
+  for (let i = 0; i < SEATED; i++) {
+    const sp = rowSpots[Math.floor(rng() * rowSpots.length)];
+    const u = (rng() - 0.5) * 0.95 * sp.len;
+    const sc = 0.85 + rng() * 0.3;
+    dummy.position.set(sp.x + Math.cos(sp.rot) * u, sp.y - 0.12, sp.z - Math.sin(sp.rot) * u);
+    dummy.rotation.set(0, rng() * Math.PI * 2, 0);
+    dummy.scale.set(sc, sc, sc);
+    dummy.updateMatrix();
+    seated.setMatrixAt(i, dummy.matrix);
+    col.set(rng() < 0.07 ? '#e9b23d' : seatPal[Math.floor(rng() * seatPal.length)]);
+    seated.setColorAt(i, col);
+  }
+  seated.instanceColor.needsUpdate = true;
+  concertKit.add(seated);
 }
 hideGroup(concertKit);
 
@@ -1123,36 +1174,6 @@ const kits = { concert: concertKit, expo: expoKit, festival: festivalKit };
 let mode = 'match';
 let gen = 0;
 
-const infoCard = document.getElementById('infoCard');
-const infoKicker = document.getElementById('infoKicker');
-const infoTitle = document.getElementById('infoTitle');
-const infoBlurb = document.getElementById('infoBlurb');
-const infoStats = document.getElementById('infoStats');
-const turfPill = document.getElementById('turfPill');
-const turfText = document.getElementById('turfText');
-
-function renderInfo(m) {
-  const d = MODES[m];
-  infoCard.classList.add('swap');
-  setTimeout(() => {
-    infoKicker.textContent = `MODE ${d.num}`;
-    infoTitle.textContent = d.title;
-    infoBlurb.textContent = d.blurb;
-    infoStats.innerHTML = d.stats
-      .map(([k, v, gold]) => `<div class="row"><dt>${k}</dt><dd${gold ? ' class="gold"' : ''}>${v}</dd></div>`)
-      .join('');
-    if (d.turf === 'exposed') {
-      turfPill.classList.add('exposed');
-      turfText.textContent = 'TURF EXPOSED';
-    } else {
-      turfPill.classList.remove('exposed');
-      turfText.textContent = 'TURF PROTECTED';
-    }
-    infoCard.classList.remove('swap');
-  }, 220);
-}
-renderInfo('match');
-
 async function setMode(next) {
   if (next === mode) return;
   const my = ++gen;
@@ -1160,7 +1181,6 @@ async function setMode(next) {
   document.querySelectorAll('.mode-btn').forEach((b) =>
     b.classList.toggle('is-active', b.dataset.mode === next)
   );
-  renderInfo(next);
   nightOverride = null;
   nightTarget = next === 'concert' ? 1 : 0;
 
@@ -1285,6 +1305,7 @@ renderer.setAnimationLoop(() => {
     p.material.uniforms.uTime.value = t;
     p.material.uniforms.uAlpha.value = p.userData.beacon ? 0.35 + 0.65 * n : lerp(0.1, 1, n);
   });
+  (world.userData.cityFacadeMats || []).forEach((m) => (m.emissiveIntensity = lerp(0.06, 1.15, n)));
   if (concertKit.userData.led) {
     concertKit.userData.led.material.emissiveIntensity = lerp(0.35, 1.5, n);
   }
