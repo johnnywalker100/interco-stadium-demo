@@ -90,11 +90,21 @@ const stageSpots = [];
   stageSpots.push(s);
 });
 
-const DAY = { sky: new THREE.Color('#9db8dc'), hemi: 0.85, sun: 2.6, sunColor: new THREE.Color('#fff2d9'), sunPos: new THREE.Vector3(140, 180, 80), exposure: 1.05 };
+const DAY = { sky: new THREE.Color('#a5c2e8'), hemi: 0.85, sun: 2.6, sunColor: new THREE.Color('#fff2d9'), sunPos: new THREE.Vector3(140, 180, 80), exposure: 1.05 };
 const NIGHT = { sky: new THREE.Color('#0c081a'), hemi: 0.22, sun: 0.14, sunColor: new THREE.Color('#9db4ff'), sunPos: new THREE.Vector3(-80, 60, -140), exposure: 1.15 };
+const HEMI_GROUND_DAY = new THREE.Color('#8a8578');
+const HEMI_GROUND_NIGHT = new THREE.Color('#3d2f52');
 let nightMix = 0;        // current blended value
 let nightTarget = 0;     // where we're heading
 let nightOverride = null; // manual sun-button override
+
+// materials whose base color swaps between a daylight and a night palette —
+// daytime must read as actual daylight, not a permanently dark city
+const blendMats = [];
+function dayNight(mat, dayHex, nightHex) {
+  blendMats.push({ m: mat, d: new THREE.Color(dayHex), nt: new THREE.Color(nightHex) });
+  return mat;
+}
 
 // ============================================================
 // Canvas texture helpers
@@ -230,7 +240,7 @@ dummy.rotation.order = 'YXZ';
 
 const horizon = new THREE.Mesh(
   new THREE.CircleGeometry(1100, 48),
-  new THREE.MeshStandardMaterial({ color: '#1a1526', roughness: 1 })
+  dayNight(new THREE.MeshStandardMaterial({ roughness: 1 }), '#96927f', '#1a1526')
 );
 horizon.rotation.x = -Math.PI / 2;
 horizon.position.y = -0.08;
@@ -238,7 +248,7 @@ world.add(horizon);
 
 const apron = new THREE.Mesh(
   new THREE.PlaneGeometry(190, 158),
-  new THREE.MeshStandardMaterial({ color: '#221a33', roughness: 0.95 })
+  dayNight(new THREE.MeshStandardMaterial({ roughness: 0.95 }), '#a8a49b', '#221a33')
 );
 apron.rotation.x = -Math.PI / 2;
 apron.position.y = -0.02;
@@ -311,7 +321,7 @@ const flagMat = new THREE.MeshStandardMaterial({ color: '#e9b23d' });
 // Seating bowl — one continuous chamfered ring
 // ============================================================
 const seatMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.85 });
-const wallMat = new THREE.MeshStandardMaterial({ color: '#221636', roughness: 0.9 });
+const wallMat = dayNight(new THREE.MeshStandardMaterial({ roughness: 0.9 }), '#c9c4ba', '#221636');
 const roofMat = new THREE.MeshStandardMaterial({ color: '#c9cdd4', roughness: 0.62 });      // real roof is silver-white
 const fasciaMat = new THREE.MeshStandardMaterial({ color: '#141020', roughness: 0.85 });
 const colMat = new THREE.MeshStandardMaterial({ color: '#b7bac2', roughness: 0.7 });
@@ -575,35 +585,50 @@ const cityLights = [];
     lots.push([x, z, 6 + Math.pow(rng(), 2) * 32, 11 + rng() * 20, 11 + rng() * 20]);
   }
 
-  // ---- buildings with glowing window facades ----
-  // each side face carries a window-grid texture used as BOTH map and
-  // emissiveMap, so facades genuinely light up at night like the reference
-  function makeWindowTex(variant) {
-    const [cv, c2] = makeCanvas(160, 240);
-    c2.fillStyle = variant ? '#12101f' : '#0b0916';
-    c2.fillRect(0, 0, 160, 240);
-    const cols2 = 5, rows2 = 8, cw = 160 / cols2, chh = 240 / rows2;
+  // ---- buildings with realistic facades ----
+  // two aligned textures per variant: `map` shows light walls + dark glass
+  // (daytime look), `emissiveMap` holds ONLY the lit windows so facades
+  // glow at night and stay clean concrete in daylight
+  function makeFacadeTextures(variant) {
+    const W2 = 320, H2 = 480;
+    const [mapCv, m2] = makeCanvas(W2, H2);
+    const [glowCv, g2] = makeCanvas(W2, H2);
+    m2.fillStyle = variant ? '#b3afb8' : '#a9a69e';
+    m2.fillRect(0, 0, W2, H2);
+    g2.fillStyle = '#000000';
+    g2.fillRect(0, 0, W2, H2);
+    const cols2 = 8, rows2 = 15, cw = W2 / cols2, chh = H2 / rows2;
+    const glass = ['#39404e', '#333946', '#2e333f'];
     for (let r = 0; r < rows2; r++) {
       for (let c = 0; c < cols2; c++) {
+        const wx = c * cw + 4, wy = r * chh + 5, ww = cw - 8, wh = chh - 10;
+        m2.fillStyle = glass[Math.floor(rng() * glass.length)];
+        m2.fillRect(wx, wy, ww, wh);
         const roll = rng();
-        if (roll < 0.48) { c2.globalAlpha = 1; c2.fillStyle = variant ? '#1a1630' : '#141126'; }
-        else if (roll < 0.86) { c2.globalAlpha = 0.7 + rng() * 0.3; c2.fillStyle = '#ffd9a0'; }
-        else { c2.globalAlpha = 0.7 + rng() * 0.3; c2.fillStyle = '#cfe4ff'; }
-        c2.fillRect(c * cw + 3, r * chh + 4, cw - 6, chh - 8);
+        if (roll < 0.34) {
+          g2.globalAlpha = 0.55 + rng() * 0.45;
+          g2.fillStyle = roll < 0.25 ? '#ffe9c8' : '#dfe8ff';
+          g2.fillRect(wx, wy, ww, wh);
+          g2.globalAlpha = 1;
+        }
       }
     }
-    c2.globalAlpha = 1;
-    const t = new THREE.CanvasTexture(cv);
-    t.colorSpace = THREE.SRGBColorSpace;
-    return t;
+    return [mapCv, glowCv].map((cv2) => {
+      const t = new THREE.CanvasTexture(cv2);
+      t.colorSpace = THREE.SRGBColorSpace;
+      t.magFilter = THREE.NearestFilter;
+      t.anisotropy = 4;
+      return t;
+    });
   }
   const cityFacadeMats = [];
-  const roofDark = new THREE.MeshStandardMaterial({ color: '#100d1c', roughness: 0.95 });
+  const roofDark = dayNight(new THREE.MeshStandardMaterial({ roughness: 0.95 }), '#7d7a74', '#141020');
   const cityMeshes = [0, 1].map((variant) => {
+    const [mapTex, glowTex] = makeFacadeTextures(variant);
     const side = new THREE.MeshStandardMaterial({
-      map: makeWindowTex(variant),
-      emissive: '#ffffff', emissiveMap: makeWindowTex(variant),
-      emissiveIntensity: 0.06, roughness: 0.9,
+      map: mapTex,
+      emissive: '#ffffff', emissiveMap: glowTex,
+      emissiveIntensity: 0, roughness: 0.85,
     });
     cityFacadeMats.push(side);
     const subset = lots.filter((_, i) => i % 2 === variant);
@@ -645,7 +670,7 @@ const cityLights = [];
 
   // ---- road grid (visible by day, traced by lamps at night) ----
   {
-    const roadMat = new THREE.MeshStandardMaterial({ color: '#2b2540', roughness: 0.98 });
+    const roadMat = dayNight(new THREE.MeshStandardMaterial({ roughness: 0.98 }), '#5f606a', '#2b2540');
     const geoX = new THREE.PlaneGeometry(1160, 7);
     const geoZ = new THREE.PlaneGeometry(7, 1160);
     [116, 208, 300, 396, 492, -116, -208, -300, -396, -492].forEach((dd) => {
@@ -712,7 +737,7 @@ const cityLights = [];
   world.add(trees);
 
   // ---- parking lots + the little lake from the aerial ----
-  const lotMat = new THREE.MeshStandardMaterial({ color: '#262039', roughness: 0.98 });
+  const lotMat = dayNight(new THREE.MeshStandardMaterial({ roughness: 0.98 }), '#8b877c', '#262039');
   [[-30, 126, 84, 40], [124, -66, 52, 34], [-152, 52, 44, 56]].forEach(([x, z, w, d]) => {
     const p = new THREE.Mesh(new THREE.PlaneGeometry(w, d), lotMat);
     p.rotation.x = -Math.PI / 2;
@@ -721,7 +746,7 @@ const cityLights = [];
   });
   const lake = new THREE.Mesh(
     new THREE.CircleGeometry(1, 40),
-    new THREE.MeshStandardMaterial({ color: '#16283e', roughness: 0.25, metalness: 0.35 })
+    dayNight(new THREE.MeshStandardMaterial({ roughness: 0.25, metalness: 0.35 }), '#4f7ba6', '#16283e')
   );
   lake.rotation.x = -Math.PI / 2;
   lake.scale.set(56, 38, 1);
@@ -1292,6 +1317,8 @@ renderer.setAnimationLoop(() => {
   scene.background.copy(DAY.sky).lerp(NIGHT.sky, n);
   scene.fog.color.copy(scene.background);
   hemi.intensity = lerp(DAY.hemi, NIGHT.hemi, n);
+  hemi.groundColor.copy(HEMI_GROUND_DAY).lerp(HEMI_GROUND_NIGHT, n);
+  blendMats.forEach(({ m, d, nt }) => m.color.copy(d).lerp(nt, n));
   sun.intensity = lerp(DAY.sun, NIGHT.sun, n);
   sun.color.copy(DAY.sunColor).lerp(NIGHT.sunColor, n);
   sun.position.lerpVectors(DAY.sunPos, NIGHT.sunPos, n);
@@ -1305,7 +1332,7 @@ renderer.setAnimationLoop(() => {
     p.material.uniforms.uTime.value = t;
     p.material.uniforms.uAlpha.value = p.userData.beacon ? 0.35 + 0.65 * n : lerp(0.1, 1, n);
   });
-  (world.userData.cityFacadeMats || []).forEach((m) => (m.emissiveIntensity = lerp(0.06, 1.15, n)));
+  (world.userData.cityFacadeMats || []).forEach((m) => (m.emissiveIntensity = n * 1.25));
   if (concertKit.userData.led) {
     concertKit.userData.led.material.emissiveIntensity = lerp(0.35, 1.5, n);
   }
