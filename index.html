@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Inter.co Stadium × TerraCover — Beyond Match Day</title>
+<meta name="description" content="Interactive concept demo: activating Inter.co Stadium (Orlando) on non-match days with a TerraCover turf protection system. Student coursework — not affiliated with Orlando City SC or Inter&Co." />
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='18' fill='%231a0f2e'/><rect x='18' y='30' width='64' height='40' rx='4' fill='none' stroke='%23e9b23d' stroke-width='6'/><line x1='50' y1='30' x2='50' y2='70' stroke='%23e9b23d' stroke-width='6'/></svg>" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Archivo:ital,wdth,wght@0,62..125,200..900;1,62..125,200..900&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="styles.css" />
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/"
+  }
+}
+</script>
+</head>
+<body>
+
+<div id="loader">
+  <div class="loader-inner">
+    <div class="loader-mark">
+      <span class="lm-a">INTER.CO</span>
+      <span class="lm-b">STADIUM</span>
+    </div>
+    <div class="loader-bar"><span></span></div>
+    <div class="loader-cap">LOADING VENUE MODEL — DOWNTOWN ORLANDO</div>
+  </div>
+</div>
+
+<canvas id="scene"></canvas>
+
+<!-- ======= HUD : title block ======= -->
+<header class="hud">
+  <div class="hud-eyebrow"><i class="dot"></i>CONCEPT DEMO · PARRAMORE, ORLANDO FL</div>
+  <h1>INTER.CO<br/>STADIUM</h1>
+  <p class="hud-sub">BEYOND MATCH DAY — <em>TerraCover</em> turf activation system</p>
+</header>
+
+<!-- ======= Mode rail ======= -->
+<nav class="modes" aria-label="Venue mode">
+  <div class="modes-label">VENUE MODE</div>
+  <button class="mode-btn is-active" data-mode="match">
+    <span class="mb-num">01</span><span class="mb-name">MATCH DAY</span><span class="mb-tag">GRASS EXPOSED</span>
+  </button>
+  <button class="mode-btn" data-mode="concert">
+    <span class="mb-num">02</span><span class="mb-name">CONCERT</span><span class="mb-tag">END-STAGE + FLOOR GA</span>
+  </button>
+  <button class="mode-btn" data-mode="expo">
+    <span class="mb-num">03</span><span class="mb-name">EXPO</span><span class="mb-tag">TRADE FLOOR 7,100 m²</span>
+  </button>
+  <button class="mode-btn" data-mode="festival">
+    <span class="mb-num">04</span><span class="mb-name">FESTIVAL</span><span class="mb-tag">COMMUNITY MARKET</span>
+  </button>
+
+  <button class="deploy" id="deployBtn">
+    <span class="deploy-fill" id="deployFill"></span>
+    <span class="deploy-text">
+      <span id="deployLabel">DEPLOY TERRACOVER</span>
+      <span class="deploy-read" id="deployRead">0 / 1,855 PANELS</span>
+    </span>
+  </button>
+</nav>
+
+<!-- ======= Info card ======= -->
+<aside class="info" id="infoCard">
+  <div class="info-head">
+    <span class="info-kicker" id="infoKicker">MODE 01</span>
+    <span class="turf" id="turfPill"><i></i><b id="turfText">TURF EXPOSED</b></span>
+  </div>
+  <h2 id="infoTitle">Match Day</h2>
+  <p class="info-blurb" id="infoBlurb"></p>
+  <dl class="stats" id="infoStats"></dl>
+
+  <div class="spec">
+    <div class="spec-title">TERRACOVER SPEC <span>· modeled on Terraplas®-class systems</span></div>
+    <ul>
+      <li><b>Translucent HDPE</b> — light, air &amp; moisture keep grass alive</li>
+      <li><b>Cam-lock panels</b> — full pitch in ≈4 h, no tools</li>
+      <li><b>Up to 7 days</b> covered with zero turf loss</li>
+      <li><b>HD drivable grade</b> — forklifts &amp; 100 t cranes</li>
+    </ul>
+  </div>
+</aside>
+
+<!-- ======= Bottom bar ======= -->
+<footer class="dock">
+  <div class="cams">
+    <span class="dock-label">CAMERA</span>
+    <button class="cam-chip is-active" data-cam="aerial">AERIAL</button>
+    <button class="cam-chip" data-cam="broadcast">BROADCAST</button>
+    <button class="cam-chip" data-cam="pitch">PITCH LEVEL</button>
+    <button class="cam-chip" data-cam="stage">SOUTH END</button>
+  </div>
+  <div class="dock-right">
+    <div class="util">
+      <span class="dock-label">EVENT DAYS / YR</span>
+      <span class="util-num"><b id="utilNow">40</b><i>→</i><b class="gold" id="utilPot">120+</b></span>
+    </div>
+    <button class="sun" id="sunBtn" title="Toggle day / night" aria-label="Toggle day / night">☾</button>
+  </div>
+</footer>
+
+<div class="credit">Student concept for coursework · Not affiliated with Orlando City SC, Inter&amp;Co, or Terraplas · Figures illustrative · Drag to orbit, scroll to zoom</div>
+
+<script type="module" src="main.js"></script>
+</body>
+</html>
